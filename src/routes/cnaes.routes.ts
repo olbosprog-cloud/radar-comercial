@@ -5,15 +5,29 @@ import { LeadService } from '../services/lead.service.js';
 
 export async function cnaesRoutes(app: FastifyInstance) {
   /**
-   * Autocomplete oficial de TODOS os 1.332 CNAEs do Brasil (IBGE)
-   * GET /api/cnaes?q=4722&limit=25  ou  GET /api/cnaes?q=acougue
+   * Lista todas as 21 Seções Econômicas oficiais do IBGE para popular o dropdown de CNAEs
+   * GET /api/cnaes/sections
+   */
+  app.get('/api/cnaes/sections', async () => {
+    const sections = await CnaeService.getSections();
+    return {
+      success: true,
+      total: sections.length,
+      sections,
+    };
+  });
+
+  /**
+   * Autocomplete e listagem oficial de TODOS os 1.332 CNAEs do Brasil (IBGE)
+   * GET /api/cnaes?q=4722&secao=G&limit=500
    */
   app.get<{
-    Querystring: { q?: string; limit?: string };
+    Querystring: { q?: string; secao?: string; limit?: string };
   }>('/api/cnaes', async (req) => {
     const q = req.query.q || '';
-    const limit = req.query.limit ? Math.min(Number(req.query.limit), 50) : 25;
-    const cnaes = await CnaeService.searchCnaes(q, limit);
+    const secao = req.query.secao || undefined;
+    const limit = req.query.limit ? Math.min(Number(req.query.limit), 1400) : 25;
+    const cnaes = await CnaeService.searchCnaes(q, limit, secao);
     return {
       success: true,
       total: cnaes.length,

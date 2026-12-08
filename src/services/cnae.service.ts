@@ -5,7 +5,16 @@ export interface CnaeItem {
   codigo: string;       // Ex: "4722-9/01"
   codigo_limpo: string; // Ex: "4722901"
   descricao: string;    // Ex: "Comércio varejista de carnes - açougues"
+  secao_id: string;     // Ex: "G"
+  secao_descricao: string; // Ex: "Comércio; reparação de veículos automotores e motocicletas"
+  divisao_descricao: string; // Ex: "Comércio varejista"
   busca_texto: string;  // Normalizado sem acentos para busca instantânea
+}
+
+export interface CnaeSection {
+  id: string;
+  descricao: string;
+  total: number;
 }
 
 function normalizeText(str: string): string {
@@ -56,18 +65,29 @@ export class CnaeService {
 
           const formatted = formatCnaeCode(clean);
           const desc = String(row.descricao || '').trim();
-          // Formata capitalização legível
           const prettyDesc = desc.charAt(0).toUpperCase() + desc.slice(1).toLowerCase();
+
+          const secaoId = String(row.classe?.grupo?.divisao?.secao?.id || 'G').trim().toUpperCase();
+          const rawSecaoDesc = String(row.classe?.grupo?.divisao?.secao?.descricao || 'Comércio e Serviços').trim();
+          const secaoDesc = rawSecaoDesc.charAt(0).toUpperCase() + rawSecaoDesc.slice(1).toLowerCase();
+
+          const rawDivDesc = String(row.classe?.grupo?.divisao?.descricao || '').trim();
+          const divDesc = rawDivDesc ? rawDivDesc.charAt(0).toUpperCase() + rawDivDesc.slice(1).toLowerCase() : '';
 
           items.push({
             codigo: formatted,
             codigo_limpo: clean,
             descricao: prettyDesc,
-            busca_texto: normalizeText(`${clean} ${formatted} ${prettyDesc}`),
+            secao_id: secaoId,
+            secao_descricao: secaoDesc,
+            divisao_descricao: divDesc,
+            busca_texto: normalizeText(`${clean} ${formatted} ${prettyDesc} ${divDesc} ${secaoDesc}`),
           });
         }
 
         if (items.length > 0) {
+          // Ordena por código CNAE crescente para ficar super organizado no dropdown
+          items.sort((a, b) => a.codigo_limpo.localeCompare(b.codigo_limpo));
           this.cache = items;
           console.log(`📚 [CnaeService] ${items.length} CNAEs oficiais do IBGE carregados em memória.`);
           return items;
@@ -87,6 +107,9 @@ export class CnaeService {
             codigo: act.cnae,
             codigo_limpo: clean,
             descricao: `${act.cnae_descricao} (${act.nome})`,
+            secao_id: 'G',
+            secao_descricao: seg.nome,
+            divisao_descricao: seg.nome,
             busca_texto: normalizeText(`${clean} ${act.cnae} ${act.cnae_descricao} ${act.nome} ${act.palavras_chave.join(' ')}`),
           });
         }
@@ -99,27 +122,64 @@ export class CnaeService {
   }
 
   /**
-   * Busca CNAEs por código (ex: "4722901" ou "4722-9/01") ou por qualquer palavra-chave (ex: "açougue", "padaria", "pet")
+   * Retorna todas as 21 Seções Econômicas oficiais do IBGE (colocando Comércio, Alimentação, Educação, Saúde e Construção no topo)
    */
-  public static async searchCnaes(query: string, limit = 25): Promise<CnaeItem[]> {
+  public static async getSections(): Promise<CnaeSection[]> {
     const all = await this.getAllCnaes();
+    const map = new Map<string, CnaeSection>();
+
+    for (const item of all) {
+      const existing = map.get(item.secao_id);
+      if (existing) {
+        existing.total++;
+      } else {
+        map.set(item.secao_id, {
+          id: item.secao_id,
+          descricao: item.secao_descricao,
+          total: 1,
+        });
+      }
+    }
+
+    const priorityOrder = ['G', 'I', 'P', 'Q', 'F', 'S', 'M', 'C', 'H', 'N', 'J', 'R', 'A', 'L', 'K'];
+    return Array.from(map.values()).sort((a, b) => {
+      const ia = priorityOrder.indexOf(a.id);
+      const ib = priorityOrder.indexOf(b.id);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  /**
+   * Busca CNAEs por seção oficial, por código (ex: "4722901" ou "4722-9/01") ou por qualquer palavra-chave
+   */
+  public static async searchCnaes(query: string, limit = 25, secaoId?: string): Promise<CnaeItem[]> {
+    const all = await this.getAllCnaes();
+    const filteredPool = secaoId && secaoId !== 'TODAS'
+      ? all.filter((c) => c.secao_id === secaoId.toUpperCase())
+      : all;
+
     const q = normalizeText(query);
 
     if (!q) {
-      // Retorna alguns CNAEs comerciais populares quando a busca está vazia
+      if (secaoId && secaoId !== 'TODAS') {
+        return filteredPool.slice(0, limit);
+      }
       const popularCodes = [
         '4722901', '4744001', '4741500', '4711302', '4712100',
         '4771701', '4781400', '4721102', '5611201', '4520001',
-        '4530703', '9602501', '4789004', '4742300', '4744099',
+        '4530703', '9602501', '4789004', '4742300', '8513900',
       ];
-      const popular = all.filter((c) => popularCodes.includes(c.codigo_limpo));
-      return popular.length > 0 ? popular.slice(0, limit) : all.slice(0, limit);
+      const popular = filteredPool.filter((c) => popularCodes.includes(c.codigo_limpo));
+      return popular.length > 0 ? popular.slice(0, limit) : filteredPool.slice(0, limit);
     }
 
     const qDigits = q.replace(/\D/g, '');
     const tokens = q.split(/\s+/).filter(Boolean);
 
-    const scored = all
+    const scored = filteredPool
       .map((item) => {
         let score = 0;
         if (qDigits && item.codigo_limpo.startsWith(qDigits)) score += 100;

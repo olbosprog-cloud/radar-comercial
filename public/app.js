@@ -47,8 +47,12 @@ async function loadLocationsAndSegments() {
       populateSegmentsDropdown(cachedSegments);
     }
 
-    // 2. Carrega Cidades de Goiás (padrão)
+    // 2. Carrega Cidades de Goiás (padrão) na Busca Rápida e na Busca Avançada
     await onUfChanged('GO');
+    await onAdvUfChanged('GO');
+
+    // 3. Carrega as 21 Seções Oficiais de CNAE do IBGE na Busca Avançada
+    await loadCnaeSections();
   } catch (err) {
     console.error('Erro ao carregar localidades e segmentos:', err);
   }
@@ -552,10 +556,14 @@ function renderTable(leads) {
             ${lead.anotacoes ? `<div class="text-[10px] text-amber-300/90 mt-0.5 flex items-center gap-1"><i data-lucide="tag" class="w-2.5 h-2.5"></i> ${lead.anotacoes}</div>` : ''}
           </td>
           <td class="p-3">
-            <div class="font-mono text-slate-300 text-[11px]">${lead.cnpj}</div>
+            ${
+              lead.cnpj && !lead.cnpj.startsWith('GPLACES-') && !lead.cnpj.startsWith('OSM-')
+                ? `<div class="font-mono text-emerald-300 text-[11px] font-semibold">${lead.cnpj}</div>`
+                : `<div class="text-[10px] text-slate-400 font-medium">Google Maps (Real)</div>`
+            }
             <div class="flex items-center gap-1 mt-1">
               <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">${lead.porte}</span>
-              <button onclick="openCnpjLookupForLead('${lead.id}')" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 transition" title="Buscar Proprietário / Sócio (Receita)">👤 Sócio</button>
+              <button onclick="openCnpjLookupForLead('${lead.id}')" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 transition" title="Buscar Proprietário / Sócio (Receita)">👤 CNPJ/Sócio</button>
             </div>
           </td>
           <td class="p-3">
@@ -648,7 +656,11 @@ function renderMobileCards(leads) {
         <!-- CNPJ, Sócio e Avaliação -->
         <div class="space-y-1.5 bg-slate-950/70 px-2.5 py-2 rounded-lg border border-slate-800/80">
           <div class="flex items-center justify-between text-xs text-slate-400">
-            <span class="font-mono text-[11px] text-slate-300">${lead.cnpj}</span>
+            ${
+              lead.cnpj && !lead.cnpj.startsWith('GPLACES-') && !lead.cnpj.startsWith('OSM-')
+                ? `<span class="font-mono text-[11px] text-emerald-300 font-semibold">${lead.cnpj}</span>`
+                : `<span class="text-[11px] text-emerald-400/90 font-medium">✅ Empresa Real (Google Maps)</span>`
+            }
             <span class="text-amber-400 font-semibold text-xs">${stars}</span>
           </div>
           ${lead.socios_proprietario ? `
@@ -1124,12 +1136,142 @@ function renderSelectedCnaeChips() {
     .join('');
 }
 
+// -------------------------------------------------------------
+// SELETORES DE CIDADES, SETORES E CNAEs NA BUSCA AVANÇADA
+// -------------------------------------------------------------
+async function onAdvUfChanged(uf) {
+  try {
+    const res = await fetch(`/api/locations/cities?uf=${encodeURIComponent(uf)}`);
+    const json = await res.json();
+    const citySelect = document.getElementById('adv-cidade');
+    if (!citySelect) return;
+
+    if (json.success && json.cities && json.cities.length > 0) {
+      citySelect.innerHTML = json.cities
+        .map((c, idx) => `<option value="${c.nome}" ${idx === 0 ? 'selected' : ''}>${c.nome}${c.uf === 'GO' && (c.nome === 'Goiânia' || c.nome === 'Aparecida de Goiânia') ? ' ⭐' : ''}</option>`)
+        .join('');
+      await onAdvCityChanged(json.cities[0].nome);
+    } else {
+      citySelect.innerHTML = `<option value="Capital">Capital / Principal</option>`;
+      await onAdvCityChanged('Capital');
+    }
+  } catch (err) {
+    console.error('Erro ao carregar cidades (Avançada):', err);
+  }
+}
+
+async function onAdvCityChanged(cityName) {
+  const uf = document.getElementById('adv-uf')?.value || 'GO';
+  const sectorSelect = document.getElementById('adv-bairro');
+  const customInput = document.getElementById('adv-bairro-custom');
+  const badge = document.getElementById('adv-sectors-count-badge');
+  if (!sectorSelect) return;
+
+  if (customInput) {
+    customInput.classList.add('hidden');
+    customInput.value = '';
+  }
+
+  sectorSelect.innerHTML = '<option value="TODOS">Carregando setores...</option>';
+
+  try {
+    const res = await fetch(`/api/locations/sectors?city=${encodeURIComponent(cityName)}&uf=${encodeURIComponent(uf)}`);
+    const json = await res.json();
+
+    if (json.success && json.sectors && json.sectors.length > 0) {
+      if (badge) badge.textContent = `${json.sectors.length} setores disponíveis`;
+      const options = json.sectors.map((s) => `<option value="${s}">${s}</option>`).join('');
+      sectorSelect.innerHTML = `
+        <option value="TODOS" selected>Todos os Setores (${cityName})</option>
+        ${options}
+        <option value="__OUTRO__">✏️ Outro bairro (digitar manualmente)...</option>
+      `;
+    } else {
+      if (badge) badge.textContent = 'Cidade inteira';
+      sectorSelect.innerHTML = `
+        <option value="TODOS" selected>Todos os Bairros (${cityName})</option>
+        <option value="Centro">Centro Comercial</option>
+        <option value="__OUTRO__">✏️ Digitar nome do bairro...</option>
+      `;
+    }
+  } catch (err) {
+    console.error('Erro ao buscar setores (Avançada):', err);
+    sectorSelect.innerHTML = '<option value="TODOS">Todos os Setores</option><option value="__OUTRO__">✏️ Digitar bairro...</option>';
+  }
+}
+
+function onAdvSectorChanged(val) {
+  const customInput = document.getElementById('adv-bairro-custom');
+  if (!customInput) return;
+  if (val === '__OUTRO__') {
+    customInput.classList.remove('hidden');
+    customInput.focus();
+  } else {
+    customInput.classList.add('hidden');
+    customInput.value = '';
+  }
+}
+
+async function loadCnaeSections() {
+  const secSelect = document.getElementById('adv-cnae-section');
+  if (!secSelect) return;
+
+  try {
+    const res = await fetch('/api/cnaes/sections');
+    const json = await res.json();
+    if (json.success && json.sections && json.sections.length > 0) {
+      secSelect.innerHTML = json.sections
+        .map((s, idx) => `<option value="${s.id}" ${idx === 0 ? 'selected' : ''}>${s.id} - ${s.descricao} (${s.total})</option>`)
+        .join('');
+      await onAdvCnaeSectionChanged(json.sections[0].id);
+    }
+  } catch (err) {
+    console.error('Erro ao carregar seções de CNAE:', err);
+  }
+}
+
+async function onAdvCnaeSectionChanged(sectionId) {
+  const cnaeSelect = document.getElementById('adv-cnae-select');
+  const badge = document.getElementById('adv-cnae-count-badge');
+  if (!cnaeSelect) return;
+
+  cnaeSelect.innerHTML = '<option value="">Carregando CNAEs...</option>';
+
+  try {
+    const res = await fetch(`/api/cnaes?secao=${encodeURIComponent(sectionId)}&limit=500`);
+    const json = await res.json();
+    if (json.success && json.cnaes && json.cnaes.length > 0) {
+      if (badge) badge.textContent = `${json.cnaes.length} CNAEs nesta área`;
+      cnaeSelect.innerHTML = json.cnaes
+        .map((c) => {
+          const safeDesc = c.descricao.replace(/"/g, '&quot;');
+          return `<option value="${c.codigo}" data-desc="${safeDesc}">${c.codigo} - ${c.descricao}</option>`;
+        })
+        .join('');
+    } else {
+      cnaeSelect.innerHTML = '<option value="">Nenhum CNAE encontrado</option>';
+    }
+  } catch (err) {
+    console.error('Erro ao carregar CNAEs da seção:', err);
+  }
+}
+
+function addSelectedCnaeFromDropdown() {
+  const cnaeSelect = document.getElementById('adv-cnae-select');
+  if (!cnaeSelect || !cnaeSelect.value) return;
+  const opt = cnaeSelect.options[cnaeSelect.selectedIndex];
+  const codigo = cnaeSelect.value;
+  const descricao = opt?.getAttribute('data-desc') || opt?.textContent || codigo;
+  addSelectedCnae(codigo, descricao);
+}
+
 function resetAdvancedFilters() {
   selectedAdvancedCnaes = [];
   renderSelectedCnaeChips();
+  document.getElementById('adv-uf').value = 'GO';
+  onAdvUfChanged('GO');
   document.getElementById('adv-cnae-input').value = '';
   document.getElementById('adv-razao').value = '';
-  document.getElementById('adv-bairro').value = '';
   document.getElementById('adv-cep').value = '';
   document.getElementById('adv-ddd').value = '';
   document.getElementById('adv-com-telefone').checked = true;
@@ -1144,12 +1286,30 @@ async function handleAdvancedSearch(event) {
 
   const uf = document.getElementById('adv-uf').value;
   const cidade = document.getElementById('adv-cidade').value.trim();
-  const bairro = document.getElementById('adv-bairro').value.trim();
+  const bairroSelectVal = document.getElementById('adv-bairro').value;
+  const bairroCustomVal = (document.getElementById('adv-bairro-custom')?.value || '').trim();
+  const bairro = bairroSelectVal === '__OUTRO__'
+    ? bairroCustomVal
+    : (bairroSelectVal === 'TODOS' ? '' : bairroSelectVal);
+
   const razao_social = document.getElementById('adv-razao').value.trim();
   const cep = document.getElementById('adv-cep').value.trim();
   const ddd = document.getElementById('adv-ddd').value.trim();
   const limite = document.getElementById('adv-limite').value;
   const freeCnaeText = document.getElementById('adv-cnae-input').value.trim();
+
+  // Se o usuário não adicionou chips, usa automaticamente o CNAE selecionado no dropdown!
+  let cnaesToSearch = [...selectedAdvancedCnaes];
+  if (cnaesToSearch.length === 0 && !freeCnaeText) {
+    const cnaeSelect = document.getElementById('adv-cnae-select');
+    if (cnaeSelect && cnaeSelect.value) {
+      const opt = cnaeSelect.options[cnaeSelect.selectedIndex];
+      cnaesToSearch.push({
+        codigo: cnaeSelect.value,
+        descricao: opt?.getAttribute('data-desc') || opt?.textContent || cnaeSelect.value,
+      });
+    }
+  }
 
   const somente_com_telefone = document.getElementById('adv-com-telefone').checked;
   const somente_celular = document.getElementById('adv-somente-celular').checked;
@@ -1157,8 +1317,8 @@ async function handleAdvancedSearch(event) {
   const somente_mei = document.getElementById('adv-somente-mei').checked;
   const excluir_mei = document.getElementById('adv-excluir-mei').checked;
 
-  if (selectedAdvancedCnaes.length === 0 && !freeCnaeText && !razao_social) {
-    alert('Digite ou selecione pelo menos um CNAE, ramo de atividade (ex: escolas, açougue, clínica) ou Razão Social.');
+  if (cnaesToSearch.length === 0 && !freeCnaeText && !razao_social) {
+    alert('Escolha um CNAE na lista ou digite um ramo de atividade / Razão Social.');
     return;
   }
 
@@ -1172,8 +1332,8 @@ async function handleAdvancedSearch(event) {
   progressBar.classList.remove('hidden');
   barFill.style.width = '35%';
   barPercent.textContent = '35%';
-  const labelBusca = selectedAdvancedCnaes.length > 0
-    ? selectedAdvancedCnaes.map((c) => c.descricao).join(', ')
+  const labelBusca = cnaesToSearch.length > 0
+    ? cnaesToSearch.map((c) => c.descricao).join(', ')
     : freeCnaeText || razao_social;
   statusText.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin text-emerald-400"></i> Pesquisando "${labelBusca}" em ${cidade}${bairro ? ` (${bairro})` : ''}...`;
   refreshIcons();
@@ -1183,10 +1343,10 @@ async function handleAdvancedSearch(event) {
       uf,
       cidade,
       bairro: bairro || undefined,
-      cnaes: selectedAdvancedCnaes.length > 0 ? selectedAdvancedCnaes : undefined,
-      cnae: selectedAdvancedCnaes[0]?.codigo || undefined,
-      atividade: freeCnaeText || selectedAdvancedCnaes[0]?.descricao || undefined,
-      termo_atividade: freeCnaeText || selectedAdvancedCnaes[0]?.descricao || undefined,
+      cnaes: cnaesToSearch.length > 0 ? cnaesToSearch : undefined,
+      cnae: cnaesToSearch[0]?.codigo || undefined,
+      atividade: freeCnaeText || cnaesToSearch[0]?.descricao || undefined,
+      termo_atividade: freeCnaeText || cnaesToSearch[0]?.descricao || undefined,
       razao_social: razao_social || undefined,
       cep: cep || undefined,
       ddd: ddd || undefined,

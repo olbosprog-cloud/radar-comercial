@@ -257,17 +257,84 @@
       </form>
       </div>
 
-      <!-- PAINEL B: PESQUISA AVANÇADA POR QUALQUER CNAE (Estilo Casa dos Dados) -->
+      <!-- PAINEL B: PESQUISA AVANÇADA POR QUALQUER CNAE (Seletores iguais à Busca Rápida + 1.332 CNAEs oficiais) -->
       <div id="panel-search-advanced" class="hidden">
         <form id="advanced-search-form" onsubmit="handleAdvancedSearch(event)" class="space-y-4">
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
-            <!-- Atividade Principal (Qualquer CNAE com Autocomplete Oficial IBGE) -->
-            <div class="lg:col-span-4 relative">
-              <label class="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
-                <span>Atividade Principal (Qualquer CNAE — Código ou Nome)</span>
-                <span class="text-[10px] text-emerald-400">1.332 CNAEs oficiais do IBGE</span>
+            <!-- Estado (UF) -->
+            <div class="lg:col-span-1">
+              <label class="block text-xs font-medium text-slate-400 mb-1">Estado (UF)</label>
+              <select id="adv-uf" onchange="onAdvUfChanged(this.value)" required class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition font-medium">
+                <option value="GO" selected>GO - Goiás</option>
+                <option value="DF">DF - Distrito Federal</option>
+                <option value="SP">SP - São Paulo</option>
+                <option value="MG">MG - Minas Gerais</option>
+                <option value="RJ">RJ - Rio de Janeiro</option>
+                <option value="PR">PR - Paraná</option>
+                <option value="BA">BA - Bahia</option>
+              </select>
+            </div>
+
+            <!-- Cidade (Dropdown igual à Busca Rápida) -->
+            <div class="lg:col-span-2">
+              <label class="block text-xs font-medium text-slate-400 mb-1 flex items-center justify-between">
+                <span>Cidade</span>
+                <span class="text-[10px] text-emerald-400">Selecione na lista</span>
               </label>
-              <div class="bg-slate-950 border border-slate-800 focus-within:border-emerald-500 rounded-lg p-2 min-h-[42px] flex flex-wrap items-center gap-1.5 transition">
+              <select id="adv-cidade" onchange="onAdvCityChanged(this.value)" required class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-emerald-400 font-semibold focus:outline-none focus:border-emerald-500 transition">
+                <option value="Goiânia">Goiânia</option>
+                <option value="Aparecida de Goiânia">Aparecida de Goiânia</option>
+              </select>
+            </div>
+
+            <!-- Setor / Bairro (Dropdown igual à Busca Rápida + opção digitar outro) -->
+            <div class="lg:col-span-3">
+              <label class="block text-xs font-medium text-slate-400 mb-1 flex items-center justify-between">
+                <span>Setor / Bairro</span>
+                <span id="adv-sectors-count-badge" class="text-[10px] text-slate-400 font-mono">Carregando setores...</span>
+              </label>
+              <div class="flex gap-2">
+                <select id="adv-bairro" onchange="onAdvSectorChanged(this.value)" class="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+                  <option value="TODOS">Todos os Setores (Cidade Inteira)</option>
+                </select>
+                <input type="text" id="adv-bairro-custom" placeholder="Digite o nome do bairro..." class="hidden flex-1 bg-slate-950 border border-emerald-500 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none">
+              </div>
+            </div>
+
+            <!-- Seção / Área Econômica do CNAE (21 Seções Oficiais do IBGE) -->
+            <div class="lg:col-span-3">
+              <label class="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
+                <span>Área / Grupo de CNAE (IBGE)</span>
+                <span class="text-[10px] text-emerald-400">21 áreas oficiais</span>
+              </label>
+              <select id="adv-cnae-section" onchange="onAdvCnaeSectionChanged(this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition font-medium">
+                <option value="G">Carregando áreas de CNAE...</option>
+              </select>
+            </div>
+
+            <!-- CNAE Específico (Dropdown com TODOS os CNAEs da área + Botão Adicionar) -->
+            <div class="lg:col-span-3">
+              <label class="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
+                <span>Escolher CNAE na Lista</span>
+                <span id="adv-cnae-count-badge" class="text-[10px] text-sky-400 font-mono">1.332 CNAEs</span>
+              </label>
+              <div class="flex gap-2">
+                <select id="adv-cnae-select" class="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+                  <option value="">Carregando CNAEs...</option>
+                </select>
+                <button type="button" onclick="addSelectedCnaeFromDropdown()" class="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 transition" title="Adicionar este CNAE para buscar vários juntos">
+                  <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add
+                </button>
+              </div>
+            </div>
+
+            <!-- Busca Rápida por Código ou Nome de Qualquer CNAE + Chips Selecionados -->
+            <div class="lg:col-span-4 relative">
+              <label class="block text-xs font-medium text-slate-400 mb-1 flex items-center justify-between">
+                <span>Ou Digite Código / Nome de Qualquer CNAE (Opcional)</span>
+                <span class="text-[10px] text-slate-400">Clique nas sugestões para adicionar vários</span>
+              </label>
+              <div class="bg-slate-950 border border-slate-800 focus-within:border-emerald-500 rounded-lg p-2 min-h-[40px] flex flex-wrap items-center gap-1.5 transition">
                 <div id="selected-cnaes-chips" class="flex flex-wrap gap-1.5"></div>
                 <input
                   type="text"
@@ -275,8 +342,8 @@
                   autocomplete="off"
                   oninput="onCnaeSearchInput(this.value)"
                   onfocus="onCnaeSearchInput(this.value)"
-                  placeholder="Digite qualquer CNAE ou ramo: ex. 4722901, escolas, açougue, oficina, clínica..."
-                  class="flex-1 min-w-[180px] bg-transparent text-sm text-slate-100 focus:outline-none placeholder-slate-500"
+                  placeholder="Ex: 4722901, escolas, açougue, oficina, clínica..."
+                  class="flex-1 min-w-[160px] bg-transparent text-sm text-slate-100 focus:outline-none placeholder-slate-500"
                 >
               </div>
               <!-- Dropdown de Sugestões de CNAE -->
@@ -285,54 +352,8 @@
 
             <!-- Razão Social ou Nome Fantasia -->
             <div class="lg:col-span-2">
-              <label class="block text-xs font-medium text-slate-400 mb-1">Razão Social ou Nome Fantasia (Opcional)</label>
-              <input type="text" id="adv-razao" placeholder="Ex: Colégio, Casa de Carnes..." class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
-            </div>
-
-            <!-- Estado (UF) -->
-            <div class="lg:col-span-1">
-              <label class="block text-xs font-medium text-slate-400 mb-1">Estado (UF)</label>
-              <select id="adv-uf" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition font-medium">
-                <option value="GO" selected>GO - Goiás</option>
-                <option value="DF">DF - Distrito Federal</option>
-                <option value="SP">SP - São Paulo</option>
-                <option value="MG">MG - Minas Gerais</option>
-                <option value="RJ">RJ - Rio de Janeiro</option>
-                <option value="PR">PR - Paraná</option>
-                <option value="SC">SC - Santa Catarina</option>
-                <option value="RS">RS - Rio Grande do Sul</option>
-                <option value="BA">BA - Bahia</option>
-                <option value="PE">PE - Pernambuco</option>
-                <option value="CE">CE - Ceará</option>
-                <option value="MT">MT - Mato Grosso</option>
-                <option value="MS">MS - Mato Grosso do Sul</option>
-                <option value="TO">TO - Tocantins</option>
-                <option value="PA">PA - Pará</option>
-              </select>
-            </div>
-
-            <!-- Município (Campo livre + sugestões) -->
-            <div class="lg:col-span-2">
-              <label class="block text-xs font-medium text-slate-400 mb-1">Município</label>
-              <input type="text" id="adv-cidade" list="adv-cidades-list" value="Aparecida de Goiânia" required placeholder="Ex: Aparecida de Goiânia, Goiânia..." class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
-              <datalist id="adv-cidades-list">
-                <option value="Goiânia"></option>
-                <option value="Aparecida de Goiânia"></option>
-                <option value="Anápolis"></option>
-                <option value="Senador Canedo"></option>
-                <option value="Trindade"></option>
-                <option value="Rio Verde"></option>
-                <option value="Itumbiara"></option>
-                <option value="Catalão"></option>
-                <option value="Brasília"></option>
-                <option value="São Paulo"></option>
-              </datalist>
-            </div>
-
-            <!-- Bairro (Campo livre, ex: Buriti Sereno) -->
-            <div class="lg:col-span-2">
-              <label class="block text-xs font-medium text-slate-400 mb-1">Bairro / Setor (Digite qualquer bairro)</label>
-              <input type="text" id="adv-bairro" placeholder="Ex: Buriti Sereno, Garavelo, Setor Bueno..." class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+              <label class="block text-xs font-medium text-slate-400 mb-1">Nome / Razão Social (Opcional)</label>
+              <input type="text" id="adv-razao" placeholder="Ex: Colégio, Casa de Carnes..." class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
             </div>
 
             <!-- CEP -->
@@ -358,14 +379,14 @@
             </div>
 
             <!-- Toggles de Contato (estilo Casa dos Dados) -->
-            <div class="lg:col-span-4 flex flex-wrap items-center gap-3 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
+            <div class="lg:col-span-3 flex flex-wrap items-center gap-3 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
               <label class="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <input type="checkbox" id="adv-com-telefone" checked class="rounded bg-slate-800 border-slate-700 text-emerald-500 w-4 h-4">
-                <span>Com contato de telefone</span>
+                <span>Com telefone</span>
               </label>
               <label class="inline-flex items-center gap-2 text-xs text-amber-300 cursor-pointer select-none">
                 <input type="checkbox" id="adv-somente-celular" class="rounded bg-slate-800 border-slate-700 text-amber-500 w-4 h-4">
-                <span>Somente celular / WhatsApp</span>
+                <span>Só celular / WhatsApp</span>
               </label>
               <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
                 <input type="checkbox" id="adv-com-email" class="rounded bg-slate-800 border-slate-700 text-sky-500 w-4 h-4">
@@ -373,7 +394,7 @@
               </label>
               <label class="inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
                 <input type="checkbox" id="adv-somente-mei" onchange="if(this.checked) document.getElementById('adv-excluir-mei').checked=false" class="rounded bg-slate-800 border-slate-700 text-emerald-500 w-4 h-4">
-                <span>Somente MEI</span>
+                <span>Só MEI</span>
               </label>
               <label class="inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
                 <input type="checkbox" id="adv-excluir-mei" onchange="if(this.checked) document.getElementById('adv-somente-mei').checked=false" class="rounded bg-slate-800 border-slate-700 text-emerald-500 w-4 h-4">
