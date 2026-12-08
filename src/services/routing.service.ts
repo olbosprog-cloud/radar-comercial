@@ -34,9 +34,14 @@ export class RoutingService {
       getConfigValue('DEFAULT_WHATSAPP_TEMPLATE') ||
       'Olá, {nome_fantasia}! Tudo bem? Sou representante comercial e atendo a região de {cidade} ({bairro}).';
 
+    const ownerName = lead.socios_proprietario
+      ? lead.socios_proprietario.split('(')[0].split('|')[0].trim()
+      : '';
+
     const message = template
       .replace(/{nome_fantasia}/gi, lead.nome_fantasia || lead.razao_social)
       .replace(/{razao_social}/gi, lead.razao_social)
+      .replace(/{proprietario}/gi, ownerName || lead.nome_fantasia)
       .replace(/{cidade}/gi, lead.municipio)
       .replace(/{bairro}/gi, lead.bairro || 'Centro')
       .replace(/{cnae}/gi, lead.cnae_descricao || lead.cnae_principal);

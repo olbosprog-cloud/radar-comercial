@@ -12,6 +12,8 @@ import { importRoutes } from './routes/import.routes.js';
 import { testRoutes } from './routes/test.routes.js';
 import { locationsRoutes } from './routes/locations.routes.js';
 import { segmentsRoutes } from './routes/segments.routes.js';
+import { cnaesRoutes } from './routes/cnaes.routes.js';
+import { listsRoutes } from './routes/lists.routes.js';
 import { ProviderFactory } from './services/provider.factory.js';
 
 async function bootstrap() {
@@ -38,6 +40,8 @@ async function bootstrap() {
   await app.register(testRoutes);
   await app.register(locationsRoutes);
   await app.register(segmentsRoutes);
+  await app.register(cnaesRoutes);
+  await app.register(listsRoutes);
 
   // 4. Servir Frontend estático (pasta public) se disponível
   const publicDir = path.resolve(process.cwd(), 'public');

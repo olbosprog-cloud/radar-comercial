@@ -11,6 +11,7 @@ export async function configRoutes(app: FastifyInstance) {
     const activeMode = ProviderFactory.getActiveMode();
     const googleApiKey = getConfigValue('GOOGLE_PLACES_API_KEY');
     const whatsappTemplate = getConfigValue('DEFAULT_WHATSAPP_TEMPLATE');
+    const myWhatsappNumber = getConfigValue('MY_WHATSAPP_NUMBER');
 
     return {
       success: true,
@@ -21,6 +22,7 @@ export async function configRoutes(app: FastifyInstance) {
           ? `${googleApiKey.substring(0, 4)}...${googleApiKey.substring(googleApiKey.length - 4)}`
           : '',
         default_whatsapp_template: whatsappTemplate,
+        my_whatsapp_number: myWhatsappNumber,
         available_modes: [
           {
             id: 'MOCK',
@@ -53,9 +55,10 @@ export async function configRoutes(app: FastifyInstance) {
       data_mode?: DataMode;
       google_places_api_key?: string;
       default_whatsapp_template?: string;
+      my_whatsapp_number?: string;
     };
   }>('/api/config', async (req, reply) => {
-    const { data_mode, google_places_api_key, default_whatsapp_template } = req.body || {};
+    const { data_mode, google_places_api_key, default_whatsapp_template, my_whatsapp_number } = req.body || {};
 
     if (data_mode) {
       if (!['MOCK', 'FREE', 'PRODUCTION'].includes(data_mode)) {
@@ -74,6 +77,10 @@ export async function configRoutes(app: FastifyInstance) {
 
     if (default_whatsapp_template !== undefined) {
       setConfigValue('DEFAULT_WHATSAPP_TEMPLATE', default_whatsapp_template);
+    }
+
+    if (my_whatsapp_number !== undefined) {
+      setConfigValue('MY_WHATSAPP_NUMBER', my_whatsapp_number.trim());
     }
 
     return {

@@ -12,6 +12,14 @@ let userLatitude = null;
 let userLongitude = null;
 let selectedRadiusKm = 3;
 
+// Pesquisa Avançada por Qualquer CNAE & Listas WhatsApp
+let selectedAdvancedCnaes = [];
+let cnaeSearchTimeout = null;
+let savedMyWhatsappNumber = '';
+let currentWhatsAppChunks = [];
+let currentWhatsAppModalLeadIds = [];
+let lastCnpjLookupResult = null;
+
 document.addEventListener('DOMContentLoaded', async () => {
   if (window.lucide) window.lucide.createIcons();
   await loadConfig();
@@ -159,6 +167,7 @@ async function loadConfig() {
       currentDataMode = json.data.data_mode;
       updateModeButtonsUI(currentDataMode);
       document.getElementById('cfg-whatsapp-template').value = json.data.default_whatsapp_template || '';
+      savedMyWhatsappNumber = json.data.my_whatsapp_number || '';
       if (json.data.google_places_api_key_masked) {
         document.getElementById('cfg-google-key').placeholder = `Chave configurada: ${json.data.google_places_api_key_masked}`;
       }
@@ -539,11 +548,15 @@ function renderTable(leads) {
               ${lead.site_url ? `<a href="${lead.site_url}" target="_blank" class="text-slate-500 hover:text-emerald-400" title="Acessar site"><i data-lucide="globe" class="w-3 h-3"></i></a>` : ''}
             </div>
             <div class="text-[11px] text-slate-400 truncate max-w-xs">${lead.razao_social}</div>
+            ${lead.socios_proprietario ? `<div class="text-[11px] text-sky-300 font-medium mt-0.5 flex items-center gap-1"><i data-lucide="user-check" class="w-3 h-3 text-sky-400"></i> Sócio: ${lead.socios_proprietario}</div>` : ''}
             ${lead.anotacoes ? `<div class="text-[10px] text-amber-300/90 mt-0.5 flex items-center gap-1"><i data-lucide="tag" class="w-2.5 h-2.5"></i> ${lead.anotacoes}</div>` : ''}
           </td>
           <td class="p-3">
             <div class="font-mono text-slate-300 text-[11px]">${lead.cnpj}</div>
-            <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">${lead.porte}</span>
+            <div class="flex items-center gap-1 mt-1">
+              <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">${lead.porte}</span>
+              <button onclick="openCnpjLookupForLead('${lead.id}')" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 transition" title="Buscar Proprietário / Sócio (Receita)">👤 Sócio</button>
+            </div>
           </td>
           <td class="p-3">
             <div class="text-slate-100 font-medium">${lead.bairro || 'Setor Central'}</div>
@@ -632,10 +645,24 @@ function renderMobileCards(leads) {
           </div>
         </div>
 
-        <!-- CNPJ e Avaliação -->
-        <div class="flex items-center justify-between text-xs text-slate-400 bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
-          <span class="font-mono text-[11px] text-slate-300">${lead.cnpj}</span>
-          <span class="text-amber-400 font-semibold text-xs">${stars}</span>
+        <!-- CNPJ, Sócio e Avaliação -->
+        <div class="space-y-1.5 bg-slate-950/70 px-2.5 py-2 rounded-lg border border-slate-800/80">
+          <div class="flex items-center justify-between text-xs text-slate-400">
+            <span class="font-mono text-[11px] text-slate-300">${lead.cnpj}</span>
+            <span class="text-amber-400 font-semibold text-xs">${stars}</span>
+          </div>
+          ${lead.socios_proprietario ? `
+            <div class="text-xs text-sky-300 font-medium flex items-center gap-1.5 pt-1 border-t border-slate-800/70">
+              <i data-lucide="user-check" class="w-3.5 h-3.5 text-sky-400 flex-shrink-0"></i>
+              <span>Sócio: ${lead.socios_proprietario}</span>
+            </div>
+          ` : `
+            <div class="pt-1 border-t border-slate-800/70">
+              <button type="button" onclick="openCnpjLookupForLead('${lead.id}')" class="text-[11px] text-sky-400 hover:text-sky-300 font-semibold flex items-center gap-1">
+                <i data-lucide="user-search" class="w-3 h-3"></i> Buscar Proprietário / Sócio (CNPJ)
+              </button>
+            </div>
+          `}
         </div>
 
         <!-- Endereço com Botão Como Chegar -->
@@ -845,27 +872,54 @@ async function saveLeadNotes() {
 }
 
 // -------------------------------------------------------------
-// ROTEIRIZAÇÃO GOOGLE MAPS
+// SELEÇÃO E ROTEIRIZAÇÃO GOOGLE MAPS
 // -------------------------------------------------------------
+function updateSelectionCounter() {
+  const count = selectedLeadIds.size;
+  const badge = document.getElementById('selection-counter-badge');
+  const waBtnLabel = document.getElementById('btn-wa-list-label');
+  if (badge) badge.textContent = `${count} selecionado(s)`;
+  if (waBtnLabel) {
+    waBtnLabel.textContent = count > 0
+      ? `Criar Lista p/ Meu WhatsApp (${count})`
+      : 'Criar Lista p/ Meu WhatsApp';
+  }
+}
+
 function toggleSelectLead(id, checkbox) {
   if (checkbox.checked) {
     selectedLeadIds.add(id);
   } else {
     selectedLeadIds.delete(id);
   }
+  updateSelectionCounter();
 }
 
 function toggleSelectAll(masterCheckbox) {
-  const checkboxes = document.querySelectorAll('#leads-table-body input[type="checkbox"]');
-  checkboxes.forEach((cb) => {
-    cb.checked = masterCheckbox.checked;
-  });
+  selectAllVisibleLeads(masterCheckbox.checked);
+}
 
-  if (masterCheckbox.checked) {
+function selectAllVisibleLeads(checked) {
+  if (checked) {
     allLeads.forEach((l) => selectedLeadIds.add(l.id));
   } else {
     selectedLeadIds.clear();
   }
+  const master = document.getElementById('select-all-leads');
+  if (master) master.checked = checked;
+  renderTable(allLeads);
+  updateSelectionCounter();
+}
+
+function selectOnlyWhatsAppLeads() {
+  selectedLeadIds.clear();
+  allLeads.forEach((l) => {
+    if (l.whatsapp_url || l.telefone_whatsapp || l.telefone_comercial) {
+      selectedLeadIds.add(l.id);
+    }
+  });
+  renderTable(allLeads);
+  updateSelectionCounter();
 }
 
 async function generatePresencialRoute() {
@@ -947,6 +1001,7 @@ async function clearSearchResults() {
     if (json.success) {
       allLeads = [];
       selectedLeadIds.clear();
+      updateSelectionCounter();
       renderTable([]);
       await loadKanbanMetrics();
       if (currentViewMode === 'kanban') renderKanban();
@@ -965,4 +1020,592 @@ function resetFilters() {
   }
   document.getElementById('filter-porte').value = 'TODOS';
   document.getElementById('filter-limite').value = '15';
+}
+
+// -------------------------------------------------------------
+// ABAS E PESQUISA AVANÇADA POR QUALQUER CNAE (IBGE)
+// -------------------------------------------------------------
+function switchSearchTab(tab) {
+  const quickPanel = document.getElementById('panel-search-quick');
+  const advPanel = document.getElementById('panel-search-advanced');
+  const btnQuick = document.getElementById('tab-search-quick');
+  const btnAdv = document.getElementById('tab-search-advanced');
+
+  if (tab === 'advanced') {
+    quickPanel.classList.add('hidden');
+    advPanel.classList.remove('hidden');
+    btnAdv.className = 'flex-1 sm:flex-initial px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-emerald-600 text-white shadow transition';
+    btnQuick.className = 'flex-1 sm:flex-initial px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 text-slate-400 hover:text-white transition';
+  } else {
+    advPanel.classList.add('hidden');
+    quickPanel.classList.remove('hidden');
+    btnQuick.className = 'flex-1 sm:flex-initial px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-emerald-600 text-white shadow transition';
+    btnAdv.className = 'flex-1 sm:flex-initial px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 text-slate-400 hover:text-white transition';
+  }
+  refreshIcons();
+}
+
+function onCnaeSearchInput(query) {
+  clearTimeout(cnaeSearchTimeout);
+  cnaeSearchTimeout = setTimeout(async () => {
+    const dropdown = document.getElementById('cnae-suggestions-dropdown');
+    if (!dropdown) return;
+
+    try {
+      const res = await fetch(`/api/cnaes?q=${encodeURIComponent(query || '')}&limit=25`);
+      const json = await res.json();
+      if (!json.success || !json.cnaes || json.cnaes.length === 0) {
+        dropdown.innerHTML = `<div class="p-3 text-xs text-slate-400">Nenhum CNAE encontrado para "${query}". Você pode pesquisar pelo termo livre mesmo assim!</div>`;
+        dropdown.classList.remove('hidden');
+        return;
+      }
+
+      dropdown.innerHTML = json.cnaes
+        .map((c) => {
+          const already = selectedAdvancedCnaes.some((x) => x.codigo === c.codigo);
+          const safeDesc = c.descricao.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+          return `
+            <button type="button" onclick="addSelectedCnae('${c.codigo}', '${safeDesc}')" class="w-full text-left px-3 py-2.5 hover:bg-slate-800 transition flex items-center justify-between gap-2 ${already ? 'opacity-50' : ''}">
+              <div class="min-w-0">
+                <span class="font-mono text-xs font-bold text-sky-400">${c.codigo}</span>
+                <span class="text-xs text-slate-200 ml-1.5">${c.descricao}</span>
+              </div>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-emerald-400 flex-shrink-0">${already ? 'Selecionado' : '+ Adicionar'}</span>
+            </button>
+          `;
+        })
+        .join('');
+      dropdown.classList.remove('hidden');
+    } catch (err) {
+      console.error('Erro ao buscar CNAEs:', err);
+    }
+  }, 180);
+}
+
+// Fecha o dropdown de CNAEs ao clicar fora
+document.addEventListener('click', (e) => {
+  const dropdown = document.getElementById('cnae-suggestions-dropdown');
+  const input = document.getElementById('adv-cnae-input');
+  if (dropdown && input && !dropdown.contains(e.target) && e.target !== input) {
+    dropdown.classList.add('hidden');
+  }
+});
+
+function addSelectedCnae(codigo, descricao) {
+  if (!selectedAdvancedCnaes.some((c) => c.codigo === codigo)) {
+    selectedAdvancedCnaes.push({ codigo, descricao });
+  }
+  const input = document.getElementById('adv-cnae-input');
+  if (input) input.value = '';
+  const dropdown = document.getElementById('cnae-suggestions-dropdown');
+  if (dropdown) dropdown.classList.add('hidden');
+  renderSelectedCnaeChips();
+}
+
+function removeSelectedCnae(codigo) {
+  selectedAdvancedCnaes = selectedAdvancedCnaes.filter((c) => c.codigo !== codigo);
+  renderSelectedCnaeChips();
+}
+
+function renderSelectedCnaeChips() {
+  const container = document.getElementById('selected-cnaes-chips');
+  if (!container) return;
+
+  container.innerHTML = selectedAdvancedCnaes
+    .map(
+      (c) => `
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-600 text-white text-xs font-medium shadow">
+        <span class="font-mono font-bold">${c.codigo}</span>
+        <span class="max-w-[200px] truncate">- ${c.descricao}</span>
+        <button type="button" onclick="removeSelectedCnae('${c.codigo}')" class="hover:text-rose-200 font-bold ml-0.5">✕</button>
+      </span>
+    `
+    )
+    .join('');
+}
+
+function resetAdvancedFilters() {
+  selectedAdvancedCnaes = [];
+  renderSelectedCnaeChips();
+  document.getElementById('adv-cnae-input').value = '';
+  document.getElementById('adv-razao').value = '';
+  document.getElementById('adv-bairro').value = '';
+  document.getElementById('adv-cep').value = '';
+  document.getElementById('adv-ddd').value = '';
+  document.getElementById('adv-com-telefone').checked = true;
+  document.getElementById('adv-somente-celular').checked = false;
+  document.getElementById('adv-com-email').checked = false;
+  document.getElementById('adv-somente-mei').checked = false;
+  document.getElementById('adv-excluir-mei').checked = false;
+}
+
+async function handleAdvancedSearch(event) {
+  event.preventDefault();
+
+  const uf = document.getElementById('adv-uf').value;
+  const cidade = document.getElementById('adv-cidade').value.trim();
+  const bairro = document.getElementById('adv-bairro').value.trim();
+  const razao_social = document.getElementById('adv-razao').value.trim();
+  const cep = document.getElementById('adv-cep').value.trim();
+  const ddd = document.getElementById('adv-ddd').value.trim();
+  const limite = document.getElementById('adv-limite').value;
+  const freeCnaeText = document.getElementById('adv-cnae-input').value.trim();
+
+  const somente_com_telefone = document.getElementById('adv-com-telefone').checked;
+  const somente_celular = document.getElementById('adv-somente-celular').checked;
+  const somente_com_email = document.getElementById('adv-com-email').checked;
+  const somente_mei = document.getElementById('adv-somente-mei').checked;
+  const excluir_mei = document.getElementById('adv-excluir-mei').checked;
+
+  if (selectedAdvancedCnaes.length === 0 && !freeCnaeText && !razao_social) {
+    alert('Digite ou selecione pelo menos um CNAE, ramo de atividade (ex: escolas, açougue, clínica) ou Razão Social.');
+    return;
+  }
+
+  const progressBar = document.getElementById('search-progress');
+  const barFill = document.getElementById('progress-bar-fill');
+  const barPercent = document.getElementById('progress-percent');
+  const statusText = document.getElementById('progress-status-text');
+  const btnSearch = document.getElementById('btn-adv-search');
+
+  btnSearch.disabled = true;
+  progressBar.classList.remove('hidden');
+  barFill.style.width = '35%';
+  barPercent.textContent = '35%';
+  const labelBusca = selectedAdvancedCnaes.length > 0
+    ? selectedAdvancedCnaes.map((c) => c.descricao).join(', ')
+    : freeCnaeText || razao_social;
+  statusText.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin text-emerald-400"></i> Pesquisando "${labelBusca}" em ${cidade}${bairro ? ` (${bairro})` : ''}...`;
+  refreshIcons();
+
+  try {
+    const payload = {
+      uf,
+      cidade,
+      bairro: bairro || undefined,
+      cnaes: selectedAdvancedCnaes.length > 0 ? selectedAdvancedCnaes : undefined,
+      cnae: selectedAdvancedCnaes[0]?.codigo || undefined,
+      atividade: freeCnaeText || selectedAdvancedCnaes[0]?.descricao || undefined,
+      termo_atividade: freeCnaeText || selectedAdvancedCnaes[0]?.descricao || undefined,
+      razao_social: razao_social || undefined,
+      cep: cep || undefined,
+      ddd: ddd || undefined,
+      limite,
+      somente_com_telefone,
+      somente_celular,
+      somente_com_email,
+      somente_mei,
+      excluir_mei,
+      auto_enrich: true,
+    };
+
+    const res = await fetch('/api/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const json = await res.json();
+    barFill.style.width = '100%';
+    barPercent.textContent = '100%';
+    statusText.innerHTML = `<i data-lucide="check-circle" class="w-3.5 h-3.5 text-emerald-400"></i> ${json.total || 0} empresa(s) encontrada(s)!`;
+    refreshIcons();
+
+    setTimeout(() => {
+      progressBar.classList.add('hidden');
+      btnSearch.disabled = false;
+    }, 800);
+
+    if (json.success) {
+      await loadLeads();
+      await loadKanbanMetrics();
+      updateSelectionCounter();
+    } else {
+      alert('Erro na busca: ' + json.error);
+    }
+  } catch (err) {
+    progressBar.classList.add('hidden');
+    btnSearch.disabled = false;
+    alert('Erro de conexão: ' + err.message);
+  }
+}
+
+// -------------------------------------------------------------
+// CRIAR LISTA & ENVIAR PARA MEU WHATSAPP
+// -------------------------------------------------------------
+async function openWhatsAppListModal(overrideLeadIds, overrideName) {
+  let ids = Array.isArray(overrideLeadIds) && overrideLeadIds.length > 0
+    ? overrideLeadIds
+    : Array.from(selectedLeadIds);
+
+  if (ids.length === 0) {
+    // Se nenhum estiver marcado, usa todos os leads visíveis automaticamente!
+    ids = allLeads.map((l) => l.id);
+  }
+
+  if (ids.length === 0) {
+    alert('Faça uma busca primeiro para ter estabelecimentos disponíveis para montar sua lista!');
+    return;
+  }
+
+  currentWhatsAppModalLeadIds = ids;
+
+  const firstLead = allLeads.find((l) => ids.includes(l.id));
+  const defaultTitle =
+    overrideName ||
+    (selectedAdvancedCnaes[0]?.descricao
+      ? selectedAdvancedCnaes[0].descricao.split('-').pop().trim().toUpperCase()
+      : (firstLead?.cnae_descricao || 'LISTA DE CONTATOS').toUpperCase());
+
+  document.getElementById('wa-list-name').value = defaultTitle;
+  document.getElementById('wa-my-number').value = savedMyWhatsappNumber || '';
+  document.getElementById('modal-whatsapp-list').classList.remove('hidden');
+  await refreshWhatsAppListPreview();
+  refreshIcons();
+}
+
+function closeWhatsAppListModal() {
+  document.getElementById('modal-whatsapp-list').classList.add('hidden');
+}
+
+async function refreshWhatsAppListPreview() {
+  const nome = document.getElementById('wa-list-name').value.trim() || 'LISTA DE CONTATOS';
+  const meu_whatsapp = document.getElementById('wa-my-number').value.trim();
+  const incluir_proprietario = document.getElementById('wa-opt-socio').checked;
+  const incluir_link_whatsapp = document.getElementById('wa-opt-link').checked;
+  const incluir_endereco = document.getElementById('wa-opt-endereco').checked;
+  const incluir_mapa = document.getElementById('wa-opt-mapa').checked;
+
+  try {
+    const res = await fetch('/api/lists/whatsapp-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nome,
+        lead_ids: currentWhatsAppModalLeadIds,
+        meu_whatsapp,
+        save: false,
+        incluir_proprietario,
+        incluir_link_whatsapp,
+        incluir_endereco,
+        incluir_mapa,
+      }),
+    });
+    const json = await res.json();
+    if (json.success) {
+      document.getElementById('wa-list-count').textContent = json.total_leads;
+      document.getElementById('wa-list-preview').value = json.full_text;
+      currentWhatsAppChunks = json.chunks || [];
+      renderWhatsAppChunkButtons(currentWhatsAppChunks);
+    }
+  } catch (err) {
+    console.error('Erro ao gerar prévia da lista:', err);
+  }
+}
+
+function renderWhatsAppChunkButtons(chunks) {
+  const container = document.getElementById('wa-chunks-buttons');
+  if (!container) return;
+
+  if (!chunks || chunks.length <= 1) {
+    container.innerHTML = '';
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-3 space-y-2">
+      <p class="text-[11px] text-emerald-300 font-medium">Sua lista tem muitos contatos! Para o WhatsApp não cortar o texto, você pode enviar em ${chunks.length} partes:</p>
+      <div class="flex flex-wrap gap-2">
+        ${chunks
+          .map(
+            (c) => `
+          <a href="${c.whatsapp_send_url}" target="_blank" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow">
+            <i data-lucide="send" class="w-3.5 h-3.5"></i> Enviar Parte ${c.parte}/${c.total_partes} (${c.inicio}-${c.fim})
+          </a>
+        `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+  refreshIcons();
+}
+
+async function saveAndSendWhatsAppList() {
+  const nome = document.getElementById('wa-list-name').value.trim() || 'LISTA DE CONTATOS';
+  const meu_whatsapp = document.getElementById('wa-my-number').value.trim();
+  const incluir_proprietario = document.getElementById('wa-opt-socio').checked;
+  const incluir_link_whatsapp = document.getElementById('wa-opt-link').checked;
+  const incluir_endereco = document.getElementById('wa-opt-endereco').checked;
+  const incluir_mapa = document.getElementById('wa-opt-mapa').checked;
+
+  try {
+    const res = await fetch('/api/lists/whatsapp-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nome,
+        lead_ids: currentWhatsAppModalLeadIds,
+        meu_whatsapp,
+        save: true,
+        incluir_proprietario,
+        incluir_link_whatsapp,
+        incluir_endereco,
+        incluir_mapa,
+      }),
+    });
+    const json = await res.json();
+    if (!json.success) {
+      alert('Erro ao criar lista: ' + json.error);
+      return;
+    }
+
+    if (meu_whatsapp) savedMyWhatsappNumber = meu_whatsapp;
+    currentWhatsAppChunks = json.chunks || [];
+    renderWhatsAppChunkButtons(currentWhatsAppChunks);
+
+    // Se o usuário editou manualmente a prévia e cabe numa mensagem, envia o texto editado
+    const editedText = document.getElementById('wa-list-preview').value;
+    if (currentWhatsAppChunks.length <= 1) {
+      const baseWa = json.my_whatsapp ? `https://wa.me/${json.my_whatsapp}` : 'https://wa.me/';
+      window.open(`${baseWa}?text=${encodeURIComponent(editedText)}`, '_blank');
+    } else if (currentWhatsAppChunks[0]) {
+      window.open(currentWhatsAppChunks[0].whatsapp_send_url, '_blank');
+    }
+  } catch (err) {
+    alert('Erro ao salvar lista: ' + err.message);
+  }
+}
+
+async function copyWhatsAppListText() {
+  const text = document.getElementById('wa-list-preview').value;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    alert('✅ Lista copiada! Agora basta colar no seu WhatsApp.');
+  } catch {
+    const ta = document.getElementById('wa-list-preview');
+    ta.select();
+    document.execCommand('copy');
+    alert('✅ Lista copiada! Agora basta colar no seu WhatsApp.');
+  }
+}
+
+// -------------------------------------------------------------
+// MINHAS LISTAS SALVAS
+// -------------------------------------------------------------
+async function openSavedListsModal() {
+  document.getElementById('modal-saved-lists').classList.remove('hidden');
+  const container = document.getElementById('saved-lists-container');
+  container.innerHTML = '<p class="text-slate-400 text-center py-6">Carregando listas salvas...</p>';
+
+  try {
+    const res = await fetch('/api/lists');
+    const json = await res.json();
+    if (!json.success || !json.lists || json.lists.length === 0) {
+      container.innerHTML = '<p class="text-slate-500 text-center py-8">Você ainda não salvou nenhuma lista. Selecione alguns contatos e clique em "Criar Lista p/ Meu WhatsApp".</p>';
+      return;
+    }
+
+    container.innerHTML = json.lists
+      .map((lst) => {
+        const safeName = (lst.nome || '').replace(/'/g, "\\'");
+        return `
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h4 class="font-bold text-white text-sm truncate">${lst.nome}</h4>
+            <p class="text-[11px] text-slate-400 mt-0.5">${lst.total_leads} contato(s) • ${lst.criado_em || ''}</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-shrink-0">
+            <button onclick="openSavedListById('${lst.id}', '${safeName}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1">
+              <i data-lucide="send" class="w-3.5 h-3.5"></i> Enviar
+            </button>
+            <button onclick="deleteSavedList('${lst.id}')" class="p-1.5 rounded-lg bg-slate-800 hover:bg-red-950 text-slate-400 hover:text-red-400">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </div>
+      `;
+      })
+      .join('');
+    refreshIcons();
+  } catch (err) {
+    container.innerHTML = `<p class="text-rose-400 text-center py-6">Erro ao carregar listas: ${err.message}</p>`;
+  }
+}
+
+function closeSavedListsModal() {
+  document.getElementById('modal-saved-lists').classList.add('hidden');
+}
+
+async function openSavedListById(id, nome) {
+  try {
+    const res = await fetch(`/api/lists/${id}`);
+    const json = await res.json();
+    if (json.success && json.list) {
+      closeSavedListsModal();
+      openWhatsAppListModal(json.list.lead_ids, nome || json.list.nome);
+    }
+  } catch (err) {
+    alert('Erro ao abrir lista: ' + err.message);
+  }
+}
+
+async function deleteSavedList(id) {
+  if (!confirm('Deseja excluir esta lista salva?')) return;
+  try {
+    await fetch(`/api/lists/${id}`, { method: 'DELETE' });
+    openSavedListsModal();
+  } catch (err) {
+    alert('Erro ao excluir lista: ' + err.message);
+  }
+}
+
+// -------------------------------------------------------------
+// CONSULTAR CNPJ & PROPRIETÁRIO / SÓCIOS (RECEITA FEDERAL)
+// -------------------------------------------------------------
+function openCnpjLookupModal() {
+  lastCnpjLookupResult = null;
+  document.getElementById('cnpj-lookup-target-lead-id').value = '';
+  document.getElementById('cnpj-modal-title').textContent = 'Consultar Proprietário / Sócios por CNPJ';
+  document.getElementById('cnpj-lookup-input').value = '';
+  document.getElementById('cnpj-lookup-google-hint').classList.add('hidden');
+  document.getElementById('cnpj-lookup-result').classList.add('hidden');
+  document.getElementById('modal-cnpj-lookup').classList.remove('hidden');
+  refreshIcons();
+}
+
+function openCnpjLookupForLead(leadId) {
+  const lead = allLeads.find((l) => l.id === leadId);
+  if (!lead) return;
+
+  lastCnpjLookupResult = null;
+  document.getElementById('cnpj-lookup-target-lead-id').value = lead.id;
+  document.getElementById('cnpj-modal-title').textContent = `Proprietário: ${lead.nome_fantasia || lead.razao_social}`;
+
+  const cleanDigits = (lead.cnpj || '').replace(/\D/g, '');
+  const input = document.getElementById('cnpj-lookup-input');
+  const hintBox = document.getElementById('cnpj-lookup-google-hint');
+  const googleLink = document.getElementById('cnpj-lookup-google-link');
+
+  document.getElementById('cnpj-lookup-result').classList.add('hidden');
+  document.getElementById('modal-cnpj-lookup').classList.remove('hidden');
+
+  if (cleanDigits.length === 14) {
+    input.value = lead.cnpj;
+    hintBox.classList.add('hidden');
+    executeCnpjLookup();
+  } else {
+    input.value = '';
+    hintBox.classList.remove('hidden');
+    const searchQ = encodeURIComponent(`"${lead.nome_fantasia || lead.razao_social}" "${lead.municipio}" CNPJ`);
+    googleLink.href = `https://www.google.com/search?q=${searchQ}`;
+  }
+  refreshIcons();
+}
+
+function closeCnpjLookupModal() {
+  document.getElementById('modal-cnpj-lookup').classList.add('hidden');
+}
+
+async function executeCnpjLookup() {
+  const cnpj = document.getElementById('cnpj-lookup-input').value.trim();
+  const targetLeadId = document.getElementById('cnpj-lookup-target-lead-id').value;
+  const resultBox = document.getElementById('cnpj-lookup-result');
+  const btn = document.getElementById('btn-cnpj-lookup-go');
+
+  if (!cnpj || cnpj.replace(/\D/g, '').length !== 14) {
+    alert('Informe um CNPJ válido com 14 dígitos.');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Buscando...';
+  resultBox.classList.remove('hidden');
+  resultBox.innerHTML = '<p class="text-slate-400">Consultando Receita Federal (Sócios / QSA)...</p>';
+
+  try {
+    const endpoint = targetLeadId ? `/api/leads/${targetLeadId}/enrich-cnpj` : '/api/cnpj/lookup';
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cnpj, save_as_lead: false }),
+    });
+    const json = await res.json();
+
+    if (!json.success) {
+      resultBox.innerHTML = `<p class="text-rose-400">${json.error || 'Erro ao consultar CNPJ.'}</p>`;
+      return;
+    }
+
+    const d = targetLeadId ? json.owner_info : json.data;
+    lastCnpjLookupResult = d;
+
+    if (targetLeadId) {
+      await loadLeads();
+    }
+
+    resultBox.innerHTML = `
+      <div class="space-y-2">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h4 class="font-bold text-white text-sm">${d.nome_fantasia || d.razao_social}</h4>
+            <p class="text-[11px] text-slate-400">${d.razao_social}</p>
+          </div>
+          <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">${d.situacao_cadastral}</span>
+        </div>
+
+        <div class="bg-sky-950/40 border border-sky-500/30 rounded-lg p-2.5">
+          <p class="text-[10px] uppercase tracking-wider text-sky-400 font-bold mb-1">👤 Proprietário / Sócios (QSA)</p>
+          <p class="text-xs text-white font-semibold">${d.socios_proprietario || 'Não informado'}</p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-[11px]">
+          <div><span class="text-slate-400">CNPJ:</span> <span class="font-mono text-slate-200">${d.cnpj_formatado}</span></div>
+          <div><span class="text-slate-400">Porte:</span> <span class="text-slate-200 font-semibold">${d.porte}</span></div>
+          <div><span class="text-slate-400">Telefone:</span> <span class="text-emerald-400 font-semibold">${d.telefone_comercial || 'Não informado'}</span></div>
+          <div><span class="text-slate-400">E-mail:</span> <span class="text-slate-200">${d.email || 'Não informado'}</span></div>
+        </div>
+
+        <div class="text-[11px] text-slate-300">
+          <span class="text-slate-400">CNAE:</span> ${d.cnae_principal} - ${d.cnae_descricao}
+        </div>
+        <div class="text-[11px] text-slate-300">
+          <span class="text-slate-400">Endereço:</span> ${d.logradouro}, ${d.numero} - ${d.bairro}, ${d.municipio}/${d.uf}
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
+          ${d.whatsapp_url ? `<a href="${d.whatsapp_url}" target="_blank" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5"><i data-lucide="message-circle" class="w-3.5 h-3.5"></i> Abrir WhatsApp</a>` : ''}
+          ${!targetLeadId ? `<button type="button" onclick="saveCurrentCnpjAsLead()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold flex items-center gap-1.5"><i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> Adicionar na Minha Lista / CRM</button>` : `<span class="text-emerald-400 font-semibold flex items-center gap-1">✅ Sócio e CNPJ salvos neste contato!</span>`}
+        </div>
+      </div>
+    `;
+    refreshIcons();
+  } catch (err) {
+    resultBox.innerHTML = `<p class="text-rose-400">Erro de conexão: ${err.message}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i data-lucide="search" class="w-4 h-4"></i> Consultar';
+    refreshIcons();
+  }
+}
+
+async function saveCurrentCnpjAsLead() {
+  if (!lastCnpjLookupResult) return;
+  try {
+    const res = await fetch('/api/cnpj/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cnpj: lastCnpjLookupResult.cnpj, save_as_lead: true }),
+    });
+    const json = await res.json();
+    if (json.success) {
+      alert('✅ Empresa e dados do proprietário adicionados ao CRM!');
+      closeCnpjLookupModal();
+      await loadLeads();
+      await loadKanbanMetrics();
+    }
+  } catch (err) {
+    alert('Erro ao salvar: ' + err.message);
+  }
 }

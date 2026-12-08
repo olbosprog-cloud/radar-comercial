@@ -35,7 +35,8 @@ export class LeadService {
         id, cnpj, razao_social, nome_fantasia, cnae_principal, cnae_descricao,
         situacao_cadastral, data_abertura, porte, logradouro, numero, complemento,
         bairro, municipio, uf, cep, telefone_comercial, telefone_whatsapp,
-        whatsapp_url, email, site_url, instagram_url, google_place_id,
+        whatsapp_url, email, site_url, instagram_url, socios_proprietario,
+        capital_social, natureza_juridica, google_place_id,
         rating, total_reviews, latitude, longitude, status, anotacoes, tags,
         origem_fonte, atualizado_em
       ) VALUES (
@@ -43,6 +44,7 @@ export class LeadService {
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
+        ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?,
         ?, datetime('now', 'localtime')
       )
@@ -66,6 +68,9 @@ export class LeadService {
         email = coalesce(excluded.email, leads.email),
         site_url = coalesce(excluded.site_url, leads.site_url),
         instagram_url = coalesce(excluded.instagram_url, leads.instagram_url),
+        socios_proprietario = coalesce(excluded.socios_proprietario, leads.socios_proprietario),
+        capital_social = coalesce(excluded.capital_social, leads.capital_social),
+        natureza_juridica = coalesce(excluded.natureza_juridica, leads.natureza_juridica),
         google_place_id = coalesce(excluded.google_place_id, leads.google_place_id),
         rating = case when excluded.rating > 0 then excluded.rating else leads.rating end,
         total_reviews = case when excluded.total_reviews > 0 then excluded.total_reviews else leads.total_reviews end,
@@ -97,6 +102,9 @@ export class LeadService {
       lead.email || null,
       lead.site_url || null,
       lead.instagram_url || null,
+      lead.socios_proprietario || null,
+      lead.capital_social ?? null,
+      lead.natureza_juridica || null,
       lead.google_place_id || null,
       lead.rating || 0,
       lead.total_reviews || 0,
@@ -212,6 +220,13 @@ export class LeadService {
       tags?: string;
       telefone_comercial?: string;
       site_url?: string;
+      cnpj?: string;
+      socios_proprietario?: string;
+      email?: string;
+      capital_social?: number;
+      natureza_juridica?: string;
+      porte?: string;
+      data_abertura?: string;
     }
   ): boolean {
     const fields: string[] = [];
@@ -241,6 +256,34 @@ export class LeadService {
     if (updates.site_url !== undefined) {
       fields.push('site_url = ?');
       values.push(updates.site_url);
+    }
+    if (updates.cnpj !== undefined) {
+      fields.push('cnpj = ?');
+      values.push(updates.cnpj);
+    }
+    if (updates.socios_proprietario !== undefined) {
+      fields.push('socios_proprietario = ?');
+      values.push(updates.socios_proprietario);
+    }
+    if (updates.email !== undefined) {
+      fields.push('email = ?');
+      values.push(updates.email);
+    }
+    if (updates.capital_social !== undefined) {
+      fields.push('capital_social = ?');
+      values.push(updates.capital_social);
+    }
+    if (updates.natureza_juridica !== undefined) {
+      fields.push('natureza_juridica = ?');
+      values.push(updates.natureza_juridica);
+    }
+    if (updates.porte !== undefined) {
+      fields.push('porte = ?');
+      values.push(updates.porte);
+    }
+    if (updates.data_abertura !== undefined) {
+      fields.push('data_abertura = ?');
+      values.push(updates.data_abertura);
     }
 
     if (fields.length === 0) return false;

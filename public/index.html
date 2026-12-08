@@ -87,23 +87,41 @@
   <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-6 space-y-4 sm:space-y-6">
 
     <!-- Section 1: Painel de Busca e Filtros Comerciais -->
-    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl relative overflow-hidden">
-      <div class="flex items-center justify-between mb-4">
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl relative">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div class="flex items-center gap-2">
-          <div class="p-2 rounded-lg bg-emerald-500/10 text-emerald-400">
+          <div class="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 flex-shrink-0">
             <i data-lucide="search" class="w-5 h-5"></i>
           </div>
           <div>
-            <h2 class="font-semibold text-white text-base">Módulo 1: Captura Inteligente por Território & Atividade</h2>
-            <p class="text-xs text-slate-400">Selecione a cidade, os setores de Goiânia / Aparecida e o ramo do comércio desejado</p>
+            <h2 class="font-semibold text-white text-sm sm:text-base">Módulo 1: Captura Inteligente & Pesquisa Avançada (Qualquer CNAE)</h2>
+            <p class="text-xs text-slate-400">Busque por segmentos, GPS ao redor ou qualquer código/nome de CNAE</p>
           </div>
         </div>
-        <div id="search-mode-indicator" class="text-xs font-medium px-3 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1.5">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          Provedor Ativo: <span id="active-mode-label" class="text-emerald-400 font-semibold">MOCK</span>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" onclick="openCnpjLookupModal()" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 flex items-center gap-1.5 transition">
+            <i data-lucide="user-search" class="w-3.5 h-3.5"></i>
+            <span>Consultar CNPJ / Sócio</span>
+          </button>
+          <div id="search-mode-indicator" class="text-xs font-medium px-3 py-1.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span id="active-mode-label" class="text-emerald-400 font-semibold">PRODUCTION</span>
+          </div>
         </div>
       </div>
 
+      <!-- Abas: Busca Rápida vs Pesquisa Avançada (Qualquer CNAE) -->
+      <div class="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-4 w-full sm:w-fit">
+        <button type="button" id="tab-search-quick" onclick="switchSearchTab('quick')" class="flex-1 sm:flex-initial px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-emerald-600 text-white shadow transition">
+          <i data-lucide="radar" class="w-3.5 h-3.5"></i> Busca Rápida & GPS
+        </button>
+        <button type="button" id="tab-search-advanced" onclick="switchSearchTab('advanced')" class="flex-1 sm:flex-initial px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 text-slate-400 hover:text-white transition">
+          <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i> Qualquer CNAE (Avançada)
+        </button>
+      </div>
+
+      <!-- PAINEL A: BUSCA RÁPIDA & GPS -->
+      <div id="panel-search-quick">
       <!-- Barra de Localização Atual / Busca ao Redor (GPS) -->
       <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-950/80 border border-slate-800 rounded-xl p-3 mb-4">
         <div class="flex flex-wrap items-center gap-2.5">
@@ -237,6 +255,145 @@
           </button>
         </div>
       </form>
+      </div>
+
+      <!-- PAINEL B: PESQUISA AVANÇADA POR QUALQUER CNAE (Estilo Casa dos Dados) -->
+      <div id="panel-search-advanced" class="hidden">
+        <form id="advanced-search-form" onsubmit="handleAdvancedSearch(event)" class="space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
+            <!-- Atividade Principal (Qualquer CNAE com Autocomplete Oficial IBGE) -->
+            <div class="lg:col-span-4 relative">
+              <label class="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
+                <span>Atividade Principal (Qualquer CNAE — Código ou Nome)</span>
+                <span class="text-[10px] text-emerald-400">1.332 CNAEs oficiais do IBGE</span>
+              </label>
+              <div class="bg-slate-950 border border-slate-800 focus-within:border-emerald-500 rounded-lg p-2 min-h-[42px] flex flex-wrap items-center gap-1.5 transition">
+                <div id="selected-cnaes-chips" class="flex flex-wrap gap-1.5"></div>
+                <input
+                  type="text"
+                  id="adv-cnae-input"
+                  autocomplete="off"
+                  oninput="onCnaeSearchInput(this.value)"
+                  onfocus="onCnaeSearchInput(this.value)"
+                  placeholder="Digite qualquer CNAE ou ramo: ex. 4722901, escolas, açougue, oficina, clínica..."
+                  class="flex-1 min-w-[180px] bg-transparent text-sm text-slate-100 focus:outline-none placeholder-slate-500"
+                >
+              </div>
+              <!-- Dropdown de Sugestões de CNAE -->
+              <div id="cnae-suggestions-dropdown" class="hidden absolute left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl max-h-64 overflow-y-auto z-40 divide-y divide-slate-800/80"></div>
+            </div>
+
+            <!-- Razão Social ou Nome Fantasia -->
+            <div class="lg:col-span-2">
+              <label class="block text-xs font-medium text-slate-400 mb-1">Razão Social ou Nome Fantasia (Opcional)</label>
+              <input type="text" id="adv-razao" placeholder="Ex: Colégio, Casa de Carnes..." class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+            </div>
+
+            <!-- Estado (UF) -->
+            <div class="lg:col-span-1">
+              <label class="block text-xs font-medium text-slate-400 mb-1">Estado (UF)</label>
+              <select id="adv-uf" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition font-medium">
+                <option value="GO" selected>GO - Goiás</option>
+                <option value="DF">DF - Distrito Federal</option>
+                <option value="SP">SP - São Paulo</option>
+                <option value="MG">MG - Minas Gerais</option>
+                <option value="RJ">RJ - Rio de Janeiro</option>
+                <option value="PR">PR - Paraná</option>
+                <option value="SC">SC - Santa Catarina</option>
+                <option value="RS">RS - Rio Grande do Sul</option>
+                <option value="BA">BA - Bahia</option>
+                <option value="PE">PE - Pernambuco</option>
+                <option value="CE">CE - Ceará</option>
+                <option value="MT">MT - Mato Grosso</option>
+                <option value="MS">MS - Mato Grosso do Sul</option>
+                <option value="TO">TO - Tocantins</option>
+                <option value="PA">PA - Pará</option>
+              </select>
+            </div>
+
+            <!-- Município (Campo livre + sugestões) -->
+            <div class="lg:col-span-2">
+              <label class="block text-xs font-medium text-slate-400 mb-1">Município</label>
+              <input type="text" id="adv-cidade" list="adv-cidades-list" value="Aparecida de Goiânia" required placeholder="Ex: Aparecida de Goiânia, Goiânia..." class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+              <datalist id="adv-cidades-list">
+                <option value="Goiânia"></option>
+                <option value="Aparecida de Goiânia"></option>
+                <option value="Anápolis"></option>
+                <option value="Senador Canedo"></option>
+                <option value="Trindade"></option>
+                <option value="Rio Verde"></option>
+                <option value="Itumbiara"></option>
+                <option value="Catalão"></option>
+                <option value="Brasília"></option>
+                <option value="São Paulo"></option>
+              </datalist>
+            </div>
+
+            <!-- Bairro (Campo livre, ex: Buriti Sereno) -->
+            <div class="lg:col-span-2">
+              <label class="block text-xs font-medium text-slate-400 mb-1">Bairro / Setor (Digite qualquer bairro)</label>
+              <input type="text" id="adv-bairro" placeholder="Ex: Buriti Sereno, Garavelo, Setor Bueno..." class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+            </div>
+
+            <!-- CEP -->
+            <div class="lg:col-span-1">
+              <label class="block text-xs font-medium text-slate-400 mb-1">CEP (Opcional)</label>
+              <input type="text" id="adv-cep" maxlength="9" placeholder="Somente números" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+            </div>
+
+            <!-- DDD -->
+            <div class="lg:col-span-1">
+              <label class="block text-xs font-medium text-slate-400 mb-1">DDD</label>
+              <input type="text" id="adv-ddd" maxlength="2" placeholder="Ex: 62" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+            </div>
+
+            <!-- Quantidade -->
+            <div class="lg:col-span-1">
+              <label class="block text-xs font-medium text-slate-400 mb-1">Quantidade</label>
+              <select id="adv-limite" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500 transition">
+                <option value="10">10 empresas</option>
+                <option value="15">15 empresas</option>
+                <option value="20" selected>20 empresas</option>
+              </select>
+            </div>
+
+            <!-- Toggles de Contato (estilo Casa dos Dados) -->
+            <div class="lg:col-span-4 flex flex-wrap items-center gap-3 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
+              <label class="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                <input type="checkbox" id="adv-com-telefone" checked class="rounded bg-slate-800 border-slate-700 text-emerald-500 w-4 h-4">
+                <span>Com contato de telefone</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-xs text-amber-300 cursor-pointer select-none">
+                <input type="checkbox" id="adv-somente-celular" class="rounded bg-slate-800 border-slate-700 text-amber-500 w-4 h-4">
+                <span>Somente celular / WhatsApp</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input type="checkbox" id="adv-com-email" class="rounded bg-slate-800 border-slate-700 text-sky-500 w-4 h-4">
+                <span>Com site / e-mail</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
+                <input type="checkbox" id="adv-somente-mei" onchange="if(this.checked) document.getElementById('adv-excluir-mei').checked=false" class="rounded bg-slate-800 border-slate-700 text-emerald-500 w-4 h-4">
+                <span>Somente MEI</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
+                <input type="checkbox" id="adv-excluir-mei" onchange="if(this.checked) document.getElementById('adv-somente-mei').checked=false" class="rounded bg-slate-800 border-slate-700 text-emerald-500 w-4 h-4">
+                <span>Excluir MEI</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="submit" id="btn-adv-search" class="flex-1 sm:flex-initial px-6 h-[40px] bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-semibold text-sm flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-600/25">
+              <i data-lucide="search" class="w-4 h-4"></i>
+              <span>Pesquisar por CNAE</span>
+            </button>
+            <button type="button" onclick="resetAdvancedFilters()" class="h-[40px] px-3.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-medium flex items-center gap-1.5 transition border border-slate-700">
+              <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+              <span>Limpar Filtros</span>
+            </button>
+          </div>
+        </form>
+      </div>
 
       <!-- Loading / Progress State -->
       <div id="search-progress" class="hidden mt-4 pt-4 border-t border-slate-800">
@@ -256,27 +413,48 @@
     <!-- Section 2: Visão CRM, Métricas e Roteirização -->
     <section class="space-y-4">
       <!-- Barra de Controle do CRM -->
-      <div class="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-4">
-        <!-- Visualizadores (Tabela vs Kanban) -->
-        <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
-          <button onclick="setViewMode('table')" id="btn-view-table" class="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 bg-slate-800 text-white">
-            <i data-lucide="table" class="w-4 h-4"></i> Tabela Interativa
-          </button>
-          <button onclick="setViewMode('kanban')" id="btn-view-kanban" class="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 text-slate-400 hover:text-white">
-            <i data-lucide="kanban" class="w-4 h-4"></i> Funil Kanban
-          </button>
+      <div class="flex flex-col gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <!-- Visualizadores (Tabela vs Kanban) -->
+          <div class="flex items-center space-x-1 bg-slate-950 p-1 rounded-xl border border-slate-800 w-full sm:w-fit">
+            <button onclick="setViewMode('table')" id="btn-view-table" class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 bg-slate-800 text-white">
+              <i data-lucide="table" class="w-4 h-4"></i> Lista / Tabela
+            </button>
+            <button onclick="setViewMode('kanban')" id="btn-view-kanban" class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 text-slate-400 hover:text-white">
+              <i data-lucide="kanban" class="w-4 h-4"></i> Funil Kanban
+            </button>
+          </div>
+
+          <!-- Ações Principais: Criar Lista WhatsApp, Minhas Listas, Rota e Limpar -->
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openWhatsAppListModal()" id="btn-create-wa-list" class="flex-1 sm:flex-initial px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-lg shadow-emerald-600/25">
+              <i data-lucide="send" class="w-4 h-4"></i>
+              <span id="btn-wa-list-label">Criar Lista p/ Meu WhatsApp</span>
+            </button>
+            <button onclick="openSavedListsModal()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition border border-slate-700">
+              <i data-lucide="list-checks" class="w-4 h-4 text-emerald-400"></i>
+              <span>Minhas Listas</span>
+            </button>
+            <button onclick="generatePresencialRoute()" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-lg shadow-indigo-600/20">
+              <i data-lucide="map-pin" class="w-4 h-4"></i>
+              <span>Rota Maps</span>
+            </button>
+            <button onclick="clearSearchResults()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-red-950/60 text-slate-300 hover:text-red-400 text-xs font-medium flex items-center gap-1.5 transition border border-slate-700 hover:border-red-500/30" title="Apaga os leads capturados e limpa a tabela/CRM">
+              <i data-lucide="eraser" class="w-4 h-4"></i>
+              <span>Limpar</span>
+            </button>
+          </div>
         </div>
 
-        <!-- Roteirização, Ações e Limpeza de Busca -->
-        <div class="flex items-center gap-2">
-          <button onclick="clearSearchResults()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-red-950/60 text-slate-300 hover:text-red-400 text-xs font-medium flex items-center gap-1.5 transition border border-slate-700 hover:border-red-500/30" title="Apaga os leads capturados e limpa a tabela/CRM">
-            <i data-lucide="eraser" class="w-4 h-4"></i>
-            <span>Limpar Busca</span>
-          </button>
-          <button onclick="generatePresencialRoute()" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-2 transition shadow-lg shadow-indigo-600/20">
-            <i data-lucide="map-pin" class="w-4 h-4"></i>
-            <span>Gerar Rota Presencial</span>
-          </button>
+        <!-- Atalhos de Seleção Rápida (perfeito para celular!) -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-slate-400 text-[11px]">Seleção rápida:</span>
+            <button type="button" onclick="selectAllVisibleLeads(true)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-medium">Selecionar Todos</button>
+            <button type="button" onclick="selectOnlyWhatsAppLeads()" class="px-2.5 py-1 rounded-lg bg-emerald-950/60 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/30 text-[11px] font-medium">Só c/ WhatsApp</button>
+            <button type="button" onclick="selectAllVisibleLeads(false)" class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-800 text-[11px]">Desmarcar</button>
+          </div>
+          <span id="selection-counter-badge" class="text-[11px] font-mono text-emerald-400 font-semibold">0 selecionado(s)</span>
         </div>
       </div>
 
@@ -513,6 +691,133 @@
       <div class="flex justify-end gap-2">
         <button onclick="closeNotesModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300">Fechar</button>
         <button onclick="saveLeadNotes()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Salvar Anotação</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Criar Lista & Enviar para Meu WhatsApp -->
+  <div id="modal-whatsapp-list" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden z-50 flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+          <i data-lucide="send" class="w-5 h-5 text-emerald-400"></i>
+          <span>Criar Lista & Enviar para Meu WhatsApp</span>
+        </h3>
+        <button onclick="closeWhatsAppListModal()" class="text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-medium text-slate-300 mb-1">Nome / Categoria da Lista</label>
+            <input type="text" id="wa-list-name" oninput="refreshWhatsAppListPreview()" placeholder="Ex: ESCOLAS, AÇOUGUES BURITI SERENO" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="block font-medium text-slate-300 mb-1">Seu WhatsApp (com DDD)</label>
+            <input type="tel" id="wa-my-number" oninput="refreshWhatsAppListPreview()" placeholder="Ex: (62) 99999-9999" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none">
+            <p class="text-[10px] text-slate-500 mt-0.5">Fica salvo para os próximos envios</p>
+          </div>
+        </div>
+
+        <!-- Opções de Campos -->
+        <div class="flex flex-wrap gap-3 bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+          <label class="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
+            <input type="checkbox" id="wa-opt-socio" checked onchange="refreshWhatsAppListPreview()" class="rounded bg-slate-800 border-slate-700 text-emerald-500">
+            <span>Sócio (se tiver)</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-slate-200 cursor-pointer">
+            <input type="checkbox" id="wa-opt-link" checked onchange="refreshWhatsAppListPreview()" class="rounded bg-slate-800 border-slate-700 text-emerald-500">
+            <span>Link WhatsApp</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <input type="checkbox" id="wa-opt-endereco" onchange="refreshWhatsAppListPreview()" class="rounded bg-slate-800 border-slate-700 text-emerald-500">
+            <span>Endereço</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <input type="checkbox" id="wa-opt-mapa" onchange="refreshWhatsAppListPreview()" class="rounded bg-slate-800 border-slate-700 text-emerald-500">
+            <span>Link Mapa</span>
+          </label>
+        </div>
+
+        <!-- Prévia da Mensagem -->
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="font-medium text-slate-300">Prévia da Lista (<span id="wa-list-count" class="text-emerald-400 font-bold">0</span> contatos)</label>
+            <button type="button" onclick="copyWhatsAppListText()" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold flex items-center gap-1">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copiar Texto
+            </button>
+          </div>
+          <textarea id="wa-list-preview" rows="9" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 font-mono focus:border-emerald-500 focus:outline-none"></textarea>
+        </div>
+
+        <!-- Botões de Envio (Partes automáticas se lista for grande) -->
+        <div id="wa-chunks-buttons" class="space-y-2"></div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-5 py-3.5 bg-slate-950/60">
+        <button type="button" onclick="closeWhatsAppListModal()" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">Fechar</button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="copyWhatsAppListText()" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 flex items-center gap-1.5">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copiar Lista
+          </button>
+          <button type="button" onclick="saveAndSendWhatsAppList()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white flex items-center gap-1.5 shadow-lg shadow-emerald-600/25">
+            <i data-lucide="message-circle" class="w-4 h-4"></i> Salvar & Enviar no Meu WhatsApp
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Minhas Listas Salvas -->
+  <div id="modal-saved-lists" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden z-50 flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+          <i data-lucide="list-checks" class="w-5 h-5 text-emerald-400"></i>
+          <span>Minhas Listas de Prospecção</span>
+        </h3>
+        <button onclick="closeSavedListsModal()" class="text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="saved-lists-container" class="p-4 space-y-2.5 overflow-y-auto flex-1 text-xs">
+        <p class="text-slate-500 text-center py-8">Carregando listas...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Consultar CNPJ & Proprietário / Sócios (Receita Federal) -->
+  <div id="modal-cnpj-lookup" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden z-50 flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+          <i data-lucide="user-search" class="w-5 h-5 text-sky-400"></i>
+          <span id="cnpj-modal-title">Consultar Proprietário / Sócios por CNPJ</span>
+        </h3>
+        <button onclick="closeCnpjLookupModal()" class="text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+        <input type="hidden" id="cnpj-lookup-target-lead-id">
+        <div id="cnpj-lookup-google-hint" class="hidden bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-300 space-y-2">
+          <p class="text-[11px] text-slate-400">Não sabe o CNPJ desta empresa? Pesquise em 1 clique e cole o número abaixo para puxar o <strong>nome do proprietário/sócio</strong> direto da Receita Federal:</p>
+          <a id="cnpj-lookup-google-link" href="#" target="_blank" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 font-semibold transition">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Pesquisar CNPJ desta loja no Google
+          </a>
+        </div>
+
+        <div class="flex gap-2">
+          <input type="text" id="cnpj-lookup-input" placeholder="Digite ou cole o CNPJ (14 dígitos)" class="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white font-mono focus:border-sky-500 focus:outline-none">
+          <button type="button" onclick="executeCnpjLookup()" id="btn-cnpj-lookup-go" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold flex items-center gap-1.5 transition">
+            <i data-lucide="search" class="w-4 h-4"></i> Consultar
+          </button>
+        </div>
+
+        <div id="cnpj-lookup-result" class="hidden bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2.5"></div>
       </div>
     </div>
   </div>

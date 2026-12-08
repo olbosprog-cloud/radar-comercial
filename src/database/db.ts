@@ -20,6 +20,20 @@ db.pragma('foreign_keys = ON');
 export function initDatabase() {
   db.exec(SCHEMA_SQL);
 
+  // Migrações seguras para bancos já existentes
+  const migrations = [
+    'ALTER TABLE leads ADD COLUMN socios_proprietario TEXT',
+    'ALTER TABLE leads ADD COLUMN capital_social REAL',
+    'ALTER TABLE leads ADD COLUMN natureza_juridica TEXT',
+  ];
+  for (const sql of migrations) {
+    try {
+      db.exec(sql);
+    } catch {
+      // Coluna já existe
+    }
+  }
+
   // Inicializa configurações padrão se ainda não existirem
   const insertConfig = db.prepare(`
     INSERT OR IGNORE INTO configuracoes_api (chave, valor, descricao)
@@ -29,6 +43,7 @@ export function initDatabase() {
   insertConfig.run('DATA_MODE', ENV.DATA_MODE, 'Modo de dados ativo: MOCK, FREE ou PRODUCTION');
   insertConfig.run('GOOGLE_PLACES_API_KEY', ENV.GOOGLE_PLACES_API_KEY, 'Chave de API do Google Places');
   insertConfig.run('DEFAULT_WHATSAPP_TEMPLATE', ENV.DEFAULT_WHATSAPP_TEMPLATE, 'Template padrão para links de WhatsApp');
+  insertConfig.run('MY_WHATSAPP_NUMBER', '', 'Número de WhatsApp do representante para envio de listas');
   insertConfig.run('BRASILAPI_CACHE_DIAS', '30', 'Dias de retenção de cache cadastral da BrasilAPI');
   insertConfig.run('OSM_DELAY_MS', '1000', 'Delay em ms entre requisições ao OpenStreetMap para cumprir a política da API');
 }

@@ -34,6 +34,9 @@ export interface NormalizedLead {
   email?: string;
   site_url?: string;
   instagram_url?: string;
+  socios_proprietario?: string; // Nome do proprietário / sócios (QSA Receita)
+  capital_social?: number;
+  natureza_juridica?: string;
   
   // Avaliações e Métricas do Local
   google_place_id?: string;
@@ -59,16 +62,35 @@ export interface SearchFilter {
   cidade: string;
   bairro?: string;
   cnae?: string;
+  cnaes?: Array<{ codigo: string; descricao: string }>;
+  razao_social?: string;
+  cep?: string;
+  ddd?: string;
   segmento?: string;
   atividade?: string;
   termo_atividade?: string;
   porte?: CompanySize | 'TODOS';
+  somente_mei?: boolean;
+  excluir_mei?: boolean;
+  somente_com_telefone?: boolean;
+  somente_celular?: boolean;
+  somente_com_email?: boolean;
   data_abertura_inicio?: string;
   data_abertura_fim?: string;
   limite?: number;
   latitude?: number;
   longitude?: number;
   raio_km?: number;
+}
+
+export interface ProspectingList {
+  id: string;
+  nome: string;
+  meu_whatsapp?: string;
+  lead_ids: string[];
+  total_leads: number;
+  criado_em?: string;
+  atualizado_em?: string;
 }
 
 export interface SearchHistoryRecord {

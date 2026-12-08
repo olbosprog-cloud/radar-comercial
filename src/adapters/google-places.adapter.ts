@@ -2,6 +2,7 @@ import axios from 'axios';
 import { LeadProvider } from './lead-provider.interface.js';
 import { NormalizedLead, SearchFilter } from '../types/lead.js';
 import { db } from '../database/db.js';
+import { CnaeService } from '../services/cnae.service.js';
 import { createHash, randomUUID } from 'crypto';
 
 function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -71,125 +72,164 @@ export class GooglePlacesAdapter implements LeadProvider {
       : '';
     const sector = cleanSector;
     const cleanCity = filter.cidade.replace(/\s*\([^)]*\)/g, '').trim();
-    const activity = filter.termo_atividade || filter.atividade || filter.cnae || 'comércio';
-    
-    // Se tiver GPS e nenhuma cidade específica foi digitada, foca na atividade diretamente
-    const query = hasGps && cleanCity === 'Localização Atual'
-      ? `${activity}`.trim()
-      : `${activity} ${cleanSector} ${cleanCity} ${filter.uf}`.replace(/\s+/g, ' ').trim();
 
-    const hash = createHash('md5').update(`gplaces_v1:${query}:${filter.latitude || 0}:${filter.longitude || 0}:${filter.raio_km || 3}:${filter.limite || 15}`).digest('hex');
+    // Suporta múltiplos CNAEs oficiais, CNAE único, razão social ou atividade livre
+    const cnaeList = Array.isArray(filter.cnaes) && filter.cnaes.length > 0 ? filter.cnaes : [];
+    const searchTasks: Array<{ queryTerm: string; cnaeCode: string; cnaeDesc: string }> = [];
+
+    if (cnaeList.length > 0) {
+      for (const c of cnaeList.slice(0, 4)) {
+        const term = CnaeService.toSearchQueryTerm(c.descricao || c.codigo);
+        const fullTerm = filter.razao_social ? `${filter.razao_social} ${term}` : term;
+        searchTasks.push({
+          queryTerm: fullTerm.trim(),
+          cnaeCode: c.codigo || filter.cnae || '4711-3/01',
+          cnaeDesc: c.descricao || term,
+        });
+      }
+    } else {
+      const rawActivity = filter.termo_atividade || filter.atividade || filter.cnae || 'comércio';
+      const cleanedActivity = CnaeService.toSearchQueryTerm(rawActivity);
+      const fullTerm = filter.razao_social ? `${filter.razao_social} ${cleanedActivity}` : cleanedActivity;
+      searchTasks.push({
+        queryTerm: fullTerm.trim(),
+        cnaeCode: filter.cnae || '4711-3/01',
+        cnaeDesc: filter.termo_atividade || filter.atividade || 'Comércio Físico Local',
+      });
+    }
+
+    const cepPart = filter.cep ? filter.cep.replace(/\D/g, '') : '';
+    const requestedMax = filter.somente_celular || filter.somente_com_telefone ? 20 : (filter.limite && filter.limite <= 20 ? filter.limite : 20);
+
+    const primaryQuery = hasGps && cleanCity === 'Localização Atual'
+      ? searchTasks[0].queryTerm
+      : `${searchTasks[0].queryTerm} ${cleanSector} ${cepPart} ${cleanCity} ${filter.uf}`.replace(/\s+/g, ' ').trim();
+
+    const hash = createHash('md5')
+      .update(`gplaces_v2:${JSON.stringify(searchTasks)}:${cleanSector}:${cepPart}:${cleanCity}:${filter.uf}:${filter.latitude || 0}:${filter.longitude || 0}:${filter.raio_km || 3}:${requestedMax}`)
+      .digest('hex');
     const cached = this.getCache(hash);
     if (cached) return cached;
 
     // 1. Tentativa com a Nova Google Places API (Places API New - recomendada e ativada pelo usuário)
     try {
-      console.log(`[GooglePlacesAdapter] Consultando Places API (New) para: "${query}" (GPS: ${hasGps ? `${filter.latitude}, ${filter.longitude} raio ${filter.raio_km || 3}km` : 'Não'})`);
       const newApiUrl = 'https://places.googleapis.com/v1/places:searchText';
-      
-      const requestPayload: any = {
-        textQuery: query,
-        languageCode: 'pt-BR',
-        maxResultCount: filter.limite && filter.limite <= 20 ? filter.limite : 20,
-      };
-
-      if (hasGps) {
-        requestPayload.locationBias = {
-          circle: {
-            center: {
-              latitude: filter.latitude,
-              longitude: filter.longitude,
-            },
-            radius: (filter.raio_km || 3) * 1000.0,
-          },
-        };
-      }
-
-      const response = await axios.post(
-        newApiUrl,
-        requestPayload,
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Goog-Api-Key': this.apiKey,
-            'X-Goog-FieldMask':
-              'places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri',
-          },
-          timeout: 12000,
-        }
-      );
-
-      const places = response.data?.places || [];
       const leads: NormalizedLead[] = [];
+      const seenPlaceIds = new Set<string>();
 
-      for (const place of places) {
-        const name = place.displayName?.text || 'Comércio Local';
-        const phone = place.nationalPhoneNumber || place.internationalPhoneNumber;
-        let whatsappNum: string | undefined = undefined;
+      for (const task of searchTasks) {
+        const query = hasGps && cleanCity === 'Localização Atual'
+          ? task.queryTerm
+          : `${task.queryTerm} ${cleanSector} ${cepPart} ${cleanCity} ${filter.uf}`.replace(/\s+/g, ' ').trim();
 
-        if (phone) {
-          const digits = phone.replace(/\D/g, '');
-          if (digits.length >= 10) {
-            whatsappNum = digits.startsWith('55') ? digits : `55${digits}`;
-          }
-        }
+        console.log(`[GooglePlacesAdapter] Consultando Places API (New) para: "${query}" (GPS: ${hasGps ? `${filter.latitude}, ${filter.longitude} raio ${filter.raio_km || 3}km` : 'Não'})`);
 
-        // Tenta extrair número e logradouro do endereço formatado
-        const addressParts = (place.formattedAddress || '').split(',');
-        const street = addressParts[0] || 'Avenida Comercial';
-        const numPart = addressParts[1] ? addressParts[1].trim().split(' ')[0] : 'S/N';
-
-        let distanciaMetros: number | undefined = undefined;
-        let distanciaFormatada: string | undefined = undefined;
-
-        if (hasGps && place.location?.latitude && place.location?.longitude) {
-          distanciaMetros = calculateDistanceMeters(
-            filter.latitude!,
-            filter.longitude!,
-            place.location.latitude,
-            place.location.longitude
-          );
-          distanciaFormatada = distanciaMetros < 1000 ? `${distanciaMetros}m` : `${(distanciaMetros / 1000).toFixed(1)}km`;
-        }
-
-        const lead: NormalizedLead = {
-          id: randomUUID(),
-          cnpj: `GPLACES-${place.id.substring(0, 10)}`,
-          razao_social: name,
-          nome_fantasia: name,
-          cnae_principal: filter.cnae || '4711-3/01',
-          cnae_descricao: filter.termo_atividade || 'Comércio Físico Local',
-          situacao_cadastral: 'ATIVA',
-          porte: 'ME',
-          logradouro: street,
-          numero: numPart,
-          bairro: sector || 'Setor Comercial',
-          municipio: filter.cidade,
-          uf: filter.uf.toUpperCase(),
-          cep: '74000-000',
-          telefone_comercial: phone,
-          telefone_whatsapp: whatsappNum,
-          whatsapp_url: whatsappNum ? `https://wa.me/${whatsappNum}` : undefined,
-          site_url: place.websiteUri,
-          google_place_id: place.id,
-          rating: place.rating || 0,
-          total_reviews: place.userRatingCount || 0,
-          latitude: place.location?.latitude,
-          longitude: place.location?.longitude,
-          distancia_metros: distanciaMetros,
-          distancia_formatada: distanciaFormatada,
-          status: 'NOVO_LEAD',
-          anotacoes: distanciaFormatada
-            ? `📍 A ${distanciaFormatada} de você (${place.formattedAddress || ''})`
-            : `Localizado em tempo real no Google Maps (${place.formattedAddress || ''}).`,
-          tags: distanciaFormatada
-            ? `Ao Meu Redor (${distanciaFormatada}), Google Maps Real`
-            : 'Google Maps Real, Loja Física Verificada',
-          origem_fonte: 'GOOGLE_PLACES',
-          criado_em: new Date().toISOString(),
+        const requestPayload: any = {
+          textQuery: query,
+          languageCode: 'pt-BR',
+          maxResultCount: requestedMax,
         };
 
-        leads.push(lead);
+        if (hasGps) {
+          requestPayload.locationBias = {
+            circle: {
+              center: {
+                latitude: filter.latitude,
+                longitude: filter.longitude,
+              },
+              radius: (filter.raio_km || 3) * 1000.0,
+            },
+          };
+        }
+
+        const response = await axios.post(
+          newApiUrl,
+          requestPayload,
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': this.apiKey,
+              'X-Goog-FieldMask':
+                'places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri',
+            },
+            timeout: 12000,
+          }
+        );
+
+        const places = response.data?.places || [];
+
+        for (const place of places) {
+          if (!place.id || seenPlaceIds.has(place.id)) continue;
+          seenPlaceIds.add(place.id);
+
+          const name = place.displayName?.text || 'Comércio Local';
+          const phone = place.nationalPhoneNumber || place.internationalPhoneNumber;
+          let whatsappNum: string | undefined = undefined;
+
+          if (phone) {
+            const digits = phone.replace(/\D/g, '');
+            if (digits.length >= 10) {
+              whatsappNum = digits.startsWith('55') ? digits : `55${digits}`;
+            }
+          }
+
+          // Tenta extrair número, logradouro e bairro do endereço formatado
+          const addressParts = (place.formattedAddress || '').split(',');
+          const street = addressParts[0] || 'Avenida Comercial';
+          const numPart = addressParts[1] ? addressParts[1].trim().split(' ')[0] : 'S/N';
+
+          let distanciaMetros: number | undefined = undefined;
+          let distanciaFormatada: string | undefined = undefined;
+
+          if (hasGps && place.location?.latitude && place.location?.longitude) {
+            distanciaMetros = calculateDistanceMeters(
+              filter.latitude!,
+              filter.longitude!,
+              place.location.latitude,
+              place.location.longitude
+            );
+            distanciaFormatada = distanciaMetros < 1000 ? `${distanciaMetros}m` : `${(distanciaMetros / 1000).toFixed(1)}km`;
+          }
+
+          const lead: NormalizedLead = {
+            id: randomUUID(),
+            cnpj: `GPLACES-${place.id.substring(0, 10)}`,
+            razao_social: name,
+            nome_fantasia: name,
+            cnae_principal: task.cnaeCode,
+            cnae_descricao: task.cnaeDesc,
+            situacao_cadastral: 'ATIVA',
+            porte: 'ME',
+            logradouro: street,
+            numero: numPart,
+            bairro: sector || 'Setor Comercial',
+            municipio: filter.cidade,
+            uf: filter.uf.toUpperCase(),
+            cep: cepPart || '74000-000',
+            telefone_comercial: phone,
+            telefone_whatsapp: whatsappNum,
+            whatsapp_url: whatsappNum ? `https://wa.me/${whatsappNum}` : undefined,
+            site_url: place.websiteUri,
+            google_place_id: place.id,
+            rating: place.rating || 0,
+            total_reviews: place.userRatingCount || 0,
+            latitude: place.location?.latitude,
+            longitude: place.location?.longitude,
+            distancia_metros: distanciaMetros,
+            distancia_formatada: distanciaFormatada,
+            status: 'NOVO_LEAD',
+            anotacoes: distanciaFormatada
+              ? `📍 A ${distanciaFormatada} de você (${place.formattedAddress || ''})`
+              : `Localizado em tempo real no Google Maps (${place.formattedAddress || ''}).`,
+            tags: distanciaFormatada
+              ? `Ao Meu Redor (${distanciaFormatada}), Google Maps Real`
+              : `CNAE ${task.cnaeCode}, Google Maps Real`,
+            origem_fonte: 'GOOGLE_PLACES',
+            criado_em: new Date().toISOString(),
+          };
+
+          leads.push(lead);
+        }
       }
 
       if (hasGps) {
@@ -203,6 +243,8 @@ export class GooglePlacesAdapter implements LeadProvider {
     } catch (newApiErr: any) {
       console.warn('[GooglePlacesAdapter] Places API (New) retorno:', newApiErr?.response?.data || newApiErr.message);
     }
+
+    const query = primaryQuery;
 
     // 2. Fallback para Google Places Text Search Legacy
     try {

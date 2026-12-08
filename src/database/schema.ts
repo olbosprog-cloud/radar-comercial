@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS leads (
   email TEXT,
   site_url TEXT,
   instagram_url TEXT,
+  socios_proprietario TEXT,
+  capital_social REAL,
+  natureza_juridica TEXT,
   google_place_id TEXT,
   rating REAL DEFAULT 0.0,
   total_reviews INTEGER DEFAULT 0,
@@ -76,4 +79,15 @@ CREATE TABLE IF NOT EXISTS cache_enriquecimento (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cache_hash ON cache_enriquecimento(hash_chave);
+
+-- 5. Tabela de Listas de Prospecção para Envio ao WhatsApp
+CREATE TABLE IF NOT EXISTS listas_prospeccao (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL,
+  meu_whatsapp TEXT,
+  lead_ids_json TEXT NOT NULL,
+  total_leads INTEGER DEFAULT 0,
+  criado_em TEXT DEFAULT (datetime('now', 'localtime')),
+  atualizado_em TEXT DEFAULT (datetime('now', 'localtime'))
+);
 `;

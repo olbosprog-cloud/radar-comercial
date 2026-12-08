@@ -83,7 +83,7 @@ export class SearchService {
       });
     }
 
-    let leads: NormalizedLead[] = [...matchedRealStores];
+    let leads: NormalizedLead[] = [];
 
     // 4. Se o usuário estiver no modo PRODUCTION com chave do Google Places configurada, busca ao vivo
     if (activeMode === 'PRODUCTION') {
@@ -97,6 +97,43 @@ export class SearchService {
       }
     }
 
+    // Fallback para base verificada somente se não retornou nada do Google Places e não é busca por CNAE livre fora da base
+    if (leads.length === 0 && matchedRealStores.length > 0 && (!filter.cnaes || filter.cnaes.length === 0)) {
+      leads = [...matchedRealStores];
+    }
+
+    // Aplica filtros avançados de contato (estilo Casa dos Dados)
+    if (filter.somente_com_telefone) {
+      leads = leads.filter((l) => Boolean(l.telefone_comercial || l.telefone_whatsapp));
+    }
+    if (filter.somente_celular) {
+      leads = leads.filter((l) => {
+        const digits = (l.telefone_whatsapp || l.telefone_comercial || '').replace(/\D/g, '');
+        const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+        return local.length === 11 && local[2] === '9';
+      });
+    }
+    if (filter.ddd && filter.ddd.replace(/\D/g, '').length === 2) {
+      const targetDdd = filter.ddd.replace(/\D/g, '');
+      leads = leads.filter((l) => {
+        const digits = (l.telefone_whatsapp || l.telefone_comercial || '').replace(/\D/g, '');
+        const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+        return !local || local.startsWith(targetDdd);
+      });
+    }
+    if (filter.somente_com_email) {
+      leads = leads.filter((l) => Boolean(l.email || l.site_url));
+    }
+    if (filter.somente_mei) {
+      leads = leads.filter((l) => l.porte === 'MEI');
+    } else if (filter.excluir_mei) {
+      leads = leads.filter((l) => l.porte !== 'MEI');
+    }
+
+    if (filter.limite && filter.limite > 0 && leads.length > filter.limite) {
+      leads = leads.slice(0, filter.limite);
+    }
+
     // 5. Salva os leads reais no banco SQLite
     if (leads.length > 0) {
       LeadService.saveBatch(leads);
@@ -104,9 +141,12 @@ export class SearchService {
 
     // 6. Registra histórico da busca
     const hasGps = filter.latitude !== undefined && filter.longitude !== undefined;
+    const cnaeLabel = filter.cnaes && filter.cnaes.length > 0
+      ? filter.cnaes.map((c) => `${c.codigo} - ${c.descricao}`).join(', ')
+      : filter.termo_atividade || filter.cnae || 'Geral';
     const termoBusca = hasGps
-      ? `Ao redor da minha localização (raio ${filter.raio_km || 3}km): ${filter.termo_atividade || filter.atividade || 'Comércios'}`
-      : `${filter.termo_atividade || filter.cnae || 'Geral'} em ${filter.cidade}/${filter.uf}${filter.bairro && filter.bairro !== 'TODOS' ? ` (${filter.bairro})` : ''}`;
+      ? `Ao redor da minha localização (raio ${filter.raio_km || 3}km): ${cnaeLabel}`
+      : `${cnaeLabel} em ${filter.cidade}/${filter.uf}${filter.bairro && filter.bairro !== 'TODOS' ? ` (${filter.bairro})` : ''}`;
     
     db.prepare(`
       INSERT INTO buscas_realizadas (id, termo_busca, filtros_json, total_encontrados, modo_utilizado, data_busca)
