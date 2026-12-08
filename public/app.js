@@ -961,42 +961,129 @@ async function generatePresencialRoute() {
 }
 
 // -------------------------------------------------------------
-// IMPORTAÇÃO DE ARQUIVO CSV / JSON
+// IMPORTAÇÃO CASA DOS DADOS (CSV / LISTA DE CNPJs) + SÓCIOS AUTO
 // -------------------------------------------------------------
+let lastImportedLeadIds = [];
+
 function openImportModal() {
+  lastImportedLeadIds = [];
+  const resBox = document.getElementById('import-result-box');
+  if (resBox) resBox.classList.add('hidden');
   document.getElementById('modal-import').classList.remove('hidden');
+  refreshIcons();
 }
 
 function closeImportModal() {
   document.getElementById('modal-import').classList.add('hidden');
 }
 
+function handleImportFileSelected(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  const fileLabel = document.getElementById('import-file-name');
+  if (fileLabel) fileLabel.textContent = `📄 Arquivo carregado: ${file.name} (${Math.round(file.size / 1024)} KB)`;
+
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const text = String(e.target?.result || '');
+    document.getElementById('import-content').value = text;
+  };
+  reader.readAsText(file, 'UTF-8');
+}
+
 async function submitImport() {
   const content = document.getElementById('import-content').value;
   if (!content || !content.trim()) {
-    alert('Insira o conteúdo do CSV ou JSON antes de processar.');
+    alert('Selecione um arquivo CSV ou cole os CNPJs antes de processar.');
     return;
+  }
+
+  const autoEnrich = document.getElementById('import-auto-enrich-owners')?.checked ?? true;
+  const maxEnrich = Number(document.getElementById('import-max-enrich')?.value || 15);
+  const btn = document.getElementById('btn-submit-import');
+  const resBox = document.getElementById('import-result-box');
+
+  btn.disabled = true;
+  btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> <span>${autoEnrich ? 'Importando e buscando sócios na Receita...' : 'Importando...'}</span>`;
+  refreshIcons();
+
+  if (resBox) {
+    resBox.classList.remove('hidden');
+    resBox.innerHTML = `<p class="text-xs text-emerald-300 flex items-center gap-2"><i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> Processando CNPJs e consultando quadro societário (QSA) na Receita Federal... aguarde alguns segundos.</p>`;
+    refreshIcons();
   }
 
   try {
     const res = await fetch('/api/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ csv_text: content }),
+      body: JSON.stringify({
+        csv_text: content,
+        auto_enrich_owners: autoEnrich,
+        max_enrich: maxEnrich,
+      }),
     });
     const json = await res.json();
+
     if (json.success) {
-      alert(`Importação concluída! ${json.total_importados} leads importados.`);
-      closeImportModal();
+      lastImportedLeadIds = json.lead_ids || [];
       document.getElementById('import-content').value = '';
+      const fileInput = document.getElementById('import-file-input');
+      if (fileInput) fileInput.value = '';
+
       await loadLeads();
       await loadKanbanMetrics();
+
+      // Já seleciona automaticamente os leads importados
+      if (lastImportedLeadIds.length > 0) {
+        selectedLeadIds = new Set(lastImportedLeadIds);
+        renderTable(allLeads);
+        updateSelectionCounter();
+      }
+
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.innerHTML = `
+          <div class="space-y-2.5">
+            <p class="text-xs text-emerald-300 font-bold">✅ ${json.message}</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="sendImportedListToWhatsApp()" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow">
+                <i data-lucide="send" class="w-3.5 h-3.5"></i> Enviar Essa Lista p/ Meu WhatsApp Agora
+              </button>
+              <button type="button" onclick="closeImportModal()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium">
+                Ver na Tabela / CRM
+              </button>
+            </div>
+          </div>
+        `;
+        refreshIcons();
+      }
     } else {
-      alert('Erro na importação: ' + json.error);
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.innerHTML = `<p class="text-xs text-rose-400">❌ ${json.error}</p>`;
+      } else {
+        alert('Erro na importação: ' + json.error);
+      }
     }
   } catch (err) {
-    alert('Erro de conexão: ' + err.message);
+    if (resBox) {
+      resBox.classList.remove('hidden');
+      resBox.innerHTML = `<p class="text-xs text-rose-400">❌ Erro de conexão: ${err.message}</p>`;
+    } else {
+      alert('Erro de conexão: ' + err.message);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i> <span>Importar & Buscar Sócios</span>`;
+    refreshIcons();
   }
+}
+
+function sendImportedListToWhatsApp() {
+  closeImportModal();
+  openWhatsAppListModal(lastImportedLeadIds, 'LISTA CASA DOS DADOS');
 }
 
 // -------------------------------------------------------------

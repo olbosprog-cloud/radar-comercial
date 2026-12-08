@@ -73,8 +73,8 @@
         <i data-lucide="settings" class="w-4 h-4"></i>
       </button>
 
-      <button onclick="openImportModal()" class="hidden sm:flex px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 items-center gap-1.5 transition">
-        <i data-lucide="upload" class="w-4 h-4"></i> <span class="hidden md:inline">Importar CSV</span>
+      <button onclick="openImportModal()" class="flex px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 items-center gap-1.5 transition" title="Importar CSV da Casa dos Dados ou Lista de CNPJs">
+        <i data-lucide="upload" class="w-4 h-4 text-emerald-400"></i> <span class="hidden sm:inline">Importar CSV</span>
       </button>
 
       <a href="/api/leads/export" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5 transition shadow-lg shadow-emerald-600/20" title="Exportar Leads">
@@ -667,27 +667,62 @@
     </div>
   </div>
 
-  <!-- MODAL: Importador de CSV / JSON -->
-  <div id="modal-import" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden z-50 flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <h3 class="text-base font-bold text-white flex items-center gap-2">
+  <!-- MODAL: Importador Casa dos Dados (CSV / Lista de CNPJs) com Busca Automática de Sócios -->
+  <div id="modal-import" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden z-50 flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
           <i data-lucide="file-spreadsheet" class="w-5 h-5 text-emerald-400"></i>
-          Importar Leads (Dados Abertos / Casa dos Dados)
+          <span>Importar Casa dos Dados (CSV ou Lista de CNPJs)</span>
         </h3>
-        <button onclick="closeImportModal()" class="text-slate-400 hover:text-white">
+        <button onclick="closeImportModal()" class="text-slate-400 hover:text-white p-1">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
 
-      <p class="text-xs text-slate-400">Cole o conteúdo de um arquivo CSV ou JSON exportado da Receita Federal ou de portais públicos:</p>
+      <div class="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+        <!-- Upload de Arquivo CSV direto do PC ou Celular -->
+        <div class="bg-slate-950/80 border border-dashed border-emerald-500/40 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-0.5">
+            <p class="font-semibold text-slate-100 flex items-center gap-1.5">
+              <i data-lucide="upload-cloud" class="w-4 h-4 text-emerald-400"></i>
+              <span>Selecionar arquivo .CSV da Casa dos Dados</span>
+            </p>
+            <p id="import-file-name" class="text-[11px] text-slate-400">Aceita CSV da Casa dos Dados, Receita Federal ou TXT com CNPJs</p>
+          </div>
+          <label class="cursor-pointer px-3.5 py-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 font-semibold text-center transition flex-shrink-0">
+            Escolher Arquivo
+            <input type="file" id="import-file-input" accept=".csv,.txt,.json" onchange="handleImportFileSelected(event)" class="hidden">
+          </label>
+        </div>
 
-      <textarea id="import-content" rows="8" placeholder="CNPJ;Razão Social;Nome Fantasia;CNAE;Endereço;Bairro;Cidade;UF;Telefone" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 font-mono focus:border-emerald-500 focus:outline-none"></textarea>
+        <!-- Opção de Busca Automática de Sócios / Proprietário -->
+        <div class="bg-sky-950/30 border border-sky-500/30 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <label class="inline-flex items-start sm:items-center gap-2 text-sky-200 cursor-pointer select-none">
+            <input type="checkbox" id="import-auto-enrich-owners" checked class="mt-0.5 sm:mt-0 rounded bg-slate-800 border-slate-700 text-sky-500 w-4 h-4">
+            <span><strong>Buscar automaticamente Nome do Sócio / Proprietário</strong> na Receita Federal para cada CNPJ</span>
+          </label>
+          <select id="import-max-enrich" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 flex-shrink-0">
+            <option value="10">Até 10 sócios</option>
+            <option value="15" selected>Até 15 sócios</option>
+            <option value="25">Até 25 sócios</option>
+          </select>
+        </div>
 
-      <div class="flex items-center justify-between border-t border-slate-800 pt-3">
-        <span class="text-[11px] text-slate-500">Delimitadores suportados: vírgula ou ponto-e-vírgula</span>
-        <button onclick="submitImport()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5">
-          <i data-lucide="check" class="w-4 h-4"></i> Processar Importação
+        <!-- Área de Texto para Colar CSV ou Lista Simples de CNPJs -->
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Ou cole abaixo o conteúdo do CSV ou uma lista de CNPJs (1 por linha):</label>
+          <textarea id="import-content" rows="7" placeholder="Exemplo 1 (CSV da Casa dos Dados):&#10;CNPJ;Razão Social;Nome Fantasia;Bairro;Município;UF;Telefone&#10;&#10;Exemplo 2 (Lista simples de CNPJs):&#10;61.585.865/0001-51&#10;47.960.950/0001-21" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 font-mono focus:border-emerald-500 focus:outline-none"></textarea>
+        </div>
+
+        <!-- Resultado / Botão Direto para WhatsApp após importar -->
+        <div id="import-result-box" class="hidden bg-emerald-950/40 border border-emerald-500/40 rounded-xl p-3.5 space-y-2.5"></div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-5 py-3.5 bg-slate-950/60">
+        <button type="button" onclick="closeImportModal()" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">Fechar</button>
+        <button type="button" id="btn-submit-import" onclick="submitImport()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white flex items-center gap-1.5 shadow-lg shadow-emerald-600/25">
+          <i data-lucide="check" class="w-4 h-4"></i> <span>Importar & Buscar Sócios</span>
         </button>
       </div>
     </div>
