@@ -300,4 +300,315 @@ export class CnpjEnrichmentService {
     lead.whatsapp_url = RoutingService.generateWhatsAppUrl(lead) || info.whatsapp_url;
     return lead;
   }
+
+  /**
+   * Normaliza texto para comparação inteligente de nomes e cidades
+   */
+  private static normalizeForMatch(str: string): string {
+    return (str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private static extractSignificantTokens(str: string): string[] {
+    const stopwords = new Set([
+      'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'no', 'na', 'nos', 'nas',
+      'ltda', 'me', 'epp', 'eireli', 'sa', 's', 'a', 'comercio', 'comercial',
+      'servicos', 'loja', 'lojas', 'unidade', 'filial', 'matriz',
+    ]);
+    return this.normalizeForMatch(str)
+      .split(' ')
+      .filter((w) => w.length >= 2 && !stopwords.has(w));
+  }
+
+  /**
+   * Descobre o CNPJ REAL na base pública oficial da Receita Federal (via Wortic API)
+   * a partir do Nome Fantasia + Cidade + UF, com cache em SQLite e alta precisão.
+   */
+  public static async discoverCnpjByName(
+    nome: string,
+    cidade: string,
+    uf: string,
+    addressHint?: string
+  ): Promise<{ cnpj: string; cnpj_formatado: string; razao_social: string; nome_fantasia: string; cidade: string } | null> {
+    const cleanName = this.normalizeForMatch(nome);
+    if (!cleanName || cleanName.length < 3) return null;
+
+    // Se a busca foi por GPS ("Localização Atual"), tenta extrair a cidade real do endereço do Google Maps
+    let targetCity = cidade;
+    if (!targetCity || this.normalizeForMatch(targetCity) === 'localizacao atual') {
+      if (addressHint) {
+        const m = addressHint.match(/,\s*([^,-]+?)\s*-\s*[A-Z]{2}\b/);
+        if (m && m[1]) targetCity = m[1].trim();
+      }
+    }
+
+    const cityNorm = this.normalizeForMatch(targetCity);
+    const ufUpper = (uf || 'GO').toUpperCase().slice(0, 2);
+    const cacheKey = `wortic_name:${ufUpper}:${cityNorm}:${cleanName}`;
+
+    try {
+      const row = db
+        .prepare('SELECT dados_json FROM cache_enriquecimento WHERE hash_chave = ?')
+        .get(cacheKey) as { dados_json: string } | undefined;
+      if (row) {
+        const parsed = JSON.parse(row.dados_json);
+        return parsed?.found ? parsed.data : null;
+      }
+    } catch {
+      // ignora erro de cache
+    }
+
+    const nameTokens = this.extractSignificantTokens(nome);
+    if (nameTokens.length === 0) return null;
+
+    const queries = [cleanName];
+    if (nameTokens.length >= 2) queries.push(nameTokens.slice(0, 3).join(' '));
+    if (nameTokens.length >= 2) queries.push(nameTokens.slice(-2).join(' '));
+
+    const tried = new Set<string>();
+    let bestMatch: { cnpj: string; cnpj_formatado: string; razao_social: string; nome_fantasia: string; cidade: string } | null = null;
+
+    for (const q of queries) {
+      if (!q || q.length < 3 || tried.has(q)) continue;
+      tried.add(q);
+
+      try {
+        const res = await axios.get('https://cnpj.wortic.com/empresas', {
+          params: { nome: q, uf: ufUpper },
+          timeout: 6000,
+          headers: { 'User-Agent': 'RadarComercialB2B/1.0' },
+        });
+
+        const empresas: any[] = res.data?.empresas || [];
+        if (empresas.length === 0) continue;
+
+        const scored = empresas
+          .map((e) => {
+            const empCityNorm = this.normalizeForMatch(e.cidade || '');
+            const exactCity = Boolean(cityNorm && empCityNorm === cityNorm);
+
+            // Evita confundir "Goiania" com "Aparecida de Goiania"
+            const isGoianiaMismatch =
+              (cityNorm === 'aparecida de goiania' && empCityNorm === 'goiania') ||
+              (cityNorm === 'goiania' && empCityNorm === 'aparecida de goiania');
+
+            if (cityNorm && !exactCity && isGoianiaMismatch) {
+              return null;
+            }
+            if (cityNorm && !exactCity && !empCityNorm.includes(cityNorm) && !cityNorm.includes(empCityNorm)) {
+              return null;
+            }
+
+            const candText = this.normalizeForMatch(`${e.nome_fantasia || ''} ${e.razao_social || ''}`);
+            const matched = nameTokens.filter((t) => candText.includes(t)).length;
+            const ratio = matched / nameTokens.length;
+            const exactName =
+              this.normalizeForMatch(e.nome_fantasia || '') === cleanName ||
+              this.normalizeForMatch(e.razao_social || '') === cleanName;
+
+            if (!exactName && (ratio < 0.65 || matched < Math.min(2, nameTokens.length))) {
+              return null;
+            }
+
+            const score = (exactCity ? 5 : 1) + (exactName ? 4 : 0) + ratio * 2 + matched * 0.3;
+            return { e, score };
+          })
+          .filter(Boolean)
+          .sort((a: any, b: any) => b.score - a.score);
+
+        if (scored.length > 0) {
+          const top = (scored[0] as any).e;
+          bestMatch = {
+            cnpj: top.cnpj,
+            cnpj_formatado: top.cnpj_formatado || formatCnpj(top.cnpj),
+            razao_social: top.razao_social || '',
+            nome_fantasia: top.nome_fantasia || '',
+            cidade: top.cidade || '',
+          };
+          break;
+        }
+      } catch (err: any) {
+        console.warn(`[Wortic Name Search] Falha para "${q}":`, err.message);
+      }
+    }
+
+    // Grava no cache (incluindo negativo para evitar chamadas repetidas)
+    try {
+      db.prepare(`
+        INSERT INTO cache_enriquecimento (hash_chave, tipo_provedor, dados_json, criado_em)
+        VALUES (?, 'WORTIC_NAME', ?, datetime('now', 'localtime'))
+        ON CONFLICT(hash_chave) DO UPDATE SET
+          dados_json = excluded.dados_json,
+          criado_em = datetime('now', 'localtime')
+      `).run(cacheKey, JSON.stringify({ found: Boolean(bestMatch), data: bestMatch }));
+    } catch {
+      // ignora
+    }
+
+    return bestMatch;
+  }
+
+  /**
+   * Busca detalhes cadastrais oficiais na Wortic (/cnpj/{cnpj}) — rápido e com cache
+   */
+  public static async fetchWorticCnpjDetails(cnpjDigits: string): Promise<any | null> {
+    const clean = cnpjDigits.replace(/\D/g, '');
+    if (clean.length !== 14) return null;
+
+    const cacheKey = `wortic_detail:${clean}`;
+    try {
+      const row = db
+        .prepare('SELECT dados_json FROM cache_enriquecimento WHERE hash_chave = ?')
+        .get(cacheKey) as { dados_json: string } | undefined;
+      if (row) return JSON.parse(row.dados_json);
+    } catch {
+      // ignora
+    }
+
+    try {
+      const res = await axios.get(`https://cnpj.wortic.com/cnpj/${clean}`, {
+        timeout: 6000,
+        headers: { 'User-Agent': 'RadarComercialB2B/1.0' },
+      });
+      if (res.data && res.data.cnpj) {
+        try {
+          db.prepare(`
+            INSERT INTO cache_enriquecimento (hash_chave, tipo_provedor, dados_json, criado_em)
+            VALUES (?, 'WORTIC_DETAIL', ?, datetime('now', 'localtime'))
+            ON CONFLICT(hash_chave) DO UPDATE SET
+              dados_json = excluded.dados_json,
+              criado_em = datetime('now', 'localtime')
+          `).run(cacheKey, JSON.stringify(res.data));
+        } catch {
+          // ignora
+        }
+        return res.data;
+      }
+    } catch {
+      // ignora
+    }
+    return null;
+  }
+
+  /**
+   * Enriquece automaticamente um lote de leads vindos do Google Maps com:
+   * 1) CNPJ Real oficial da Receita Federal (via Wortic)
+   * 2) Porte real (MEI/ME/EPP/DEMAIS), Razão Social, CNAE Oficial, Capital Social, Data de Abertura
+   * 3) Nome do Proprietário / Sócio (extraído do Titular quando Empresário/MEI, ou via OpenCNPJa QSA)
+   */
+  public static async enrichLeadsBatchWithRealCnpjs(
+    leads: NormalizedLead[],
+    options: { maxQsaLookups?: number } = {}
+  ): Promise<{ cnpjsEncontrados: number; sociosEncontrados: number }> {
+    const { maxQsaLookups = 5 } = options;
+    let cnpjsEncontrados = 0;
+    let sociosEncontrados = 0;
+    let qsaAttempts = 0;
+
+    // Processa em blocos paralelos de 4 para ficar muito rápido (~2s para 15 empresas)
+    const batchSize = 4;
+    for (let i = 0; i < leads.length; i += batchSize) {
+      const slice = leads.slice(i, i + batchSize);
+      await Promise.all(
+        slice.map(async (lead) => {
+          const isRealCnpj =
+            lead.cnpj &&
+            !lead.cnpj.startsWith('GPLACES-') &&
+            !lead.cnpj.startsWith('OSM-') &&
+            lead.cnpj.replace(/\D/g, '').length === 14;
+
+          let realCnpjDigits = isRealCnpj ? lead.cnpj.replace(/\D/g, '') : '';
+
+          // Passo 1: Descobre CNPJ real por Nome + Cidade + UF se ainda não tiver
+          if (!realCnpjDigits) {
+            const found = await this.discoverCnpjByName(
+              lead.nome_fantasia || lead.razao_social,
+              lead.municipio,
+              lead.uf,
+              lead.anotacoes
+            );
+
+            if (found) {
+              realCnpjDigits = found.cnpj;
+              lead.cnpj = found.cnpj_formatado;
+              if (found.razao_social) lead.razao_social = found.razao_social;
+              cnpjsEncontrados++;
+            }
+          }
+
+          if (!realCnpjDigits) return;
+
+          // Passo 2: Busca detalhes oficiais na Receita (Wortic /cnpj/{cnpj})
+          const detail = await this.fetchWorticCnpjDetails(realCnpjDigits);
+          if (detail) {
+            if (detail.razao_social) lead.razao_social = detail.razao_social;
+            if (detail.abertura) lead.data_abertura = detail.abertura;
+            if (typeof detail.capital_social === 'number') lead.capital_social = detail.capital_social;
+            if (detail.natureza_juridica?.descricao) lead.natureza_juridica = detail.natureza_juridica.descricao;
+            if (detail.cnae_principal?.codigo) {
+              const rawCnae = String(detail.cnae_principal.codigo).padStart(7, '0');
+              lead.cnae_principal = `${rawCnae.slice(0, 4)}-${rawCnae.slice(4, 5)}/${rawCnae.slice(5, 7)}`;
+              if (detail.cnae_principal.descricao) lead.cnae_descricao = detail.cnae_principal.descricao;
+            }
+            if (detail.endereco?.cep) lead.cep = detail.endereco.cep;
+            if (detail.endereco?.bairro && (!lead.bairro || lead.bairro === 'Setor Comercial')) {
+              lead.bairro = detail.endereco.bairro;
+            }
+            if (detail.endereco?.cidade && (!lead.municipio || lead.municipio === 'Localização Atual')) {
+              lead.municipio = detail.endereco.cidade;
+            }
+            if (detail.email && !lead.email) lead.email = detail.email;
+
+            // Porte real da Receita
+            const isMei = Boolean(detail.mei?.optante);
+            const porteCod = String(detail.porte?.codigo || '');
+            if (isMei) lead.porte = 'MEI';
+            else if (porteCod === '01') lead.porte = 'ME';
+            else if (porteCod === '03') lead.porte = 'EPP';
+            else if (porteCod === '05') lead.porte = 'DEMAIS';
+
+            // Para Empresário Individual / MEI, a própria Razão Social traz o nome do proprietário!
+            const natDesc = String(detail.natureza_juridica?.descricao || '').toLowerCase();
+            if (!lead.socios_proprietario && (isMei || natDesc.includes('empresario (individual)'))) {
+              const cleanOwner = String(detail.razao_social || '')
+                .replace(/^\d{2}\.\d{3}\.\d{3}\s+/g, '')
+                .replace(/\d{8,14}/g, '')
+                .trim();
+              if (cleanOwner.length >= 4) {
+                lead.socios_proprietario = `${cleanOwner} (Proprietário / Titular)`;
+                sociosEncontrados++;
+              }
+            }
+          }
+
+          // Passo 3: Se ainda não tem sócio (ex: LTDA), tenta OpenCNPJa QSA (com limite por lote)
+          if (!lead.socios_proprietario && qsaAttempts < maxQsaLookups) {
+            qsaAttempts++;
+            try {
+              const qsaInfo = await this.lookupCnpj(realCnpjDigits);
+              if (qsaInfo.socios_proprietario) {
+                lead.socios_proprietario = qsaInfo.socios_proprietario;
+                sociosEncontrados++;
+              }
+              if (!lead.telefone_comercial && qsaInfo.telefone_comercial) {
+                lead.telefone_comercial = qsaInfo.telefone_comercial;
+                lead.telefone_whatsapp = qsaInfo.telefone_whatsapp;
+                lead.whatsapp_url = RoutingService.generateWhatsAppUrl(lead) || qsaInfo.whatsapp_url;
+              }
+              if (!lead.email && qsaInfo.email) lead.email = qsaInfo.email;
+            } catch {
+              // rate limit ou indisponibilidade pontual — mantém CNPJ real já encontrado
+            }
+          }
+        })
+      );
+    }
+
+    return { cnpjsEncontrados, sociosEncontrados };
+  }
 }

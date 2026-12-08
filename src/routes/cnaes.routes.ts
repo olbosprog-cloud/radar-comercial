@@ -120,4 +120,59 @@ export async function cnaesRoutes(app: FastifyInstance) {
       });
     }
   });
+
+  /**
+   * Enriquecimento em lote: busca automaticamente CNPJ Real (Receita Federal) e Sócios
+   * para os leads selecionados (ou todos os leads atuais sem CNPJ/Sócio)
+   */
+  app.post<{
+    Body: { lead_ids?: string[] };
+  }>('/api/leads/enrich-cnpjs-batch', async (req) => {
+    const { lead_ids = [] } = req.body || {};
+
+    const all = LeadService.listLeads({ limit: 100 }).leads;
+    const targets =
+      lead_ids && lead_ids.length > 0
+        ? all.filter((l) => lead_ids.includes(l.id))
+        : all.slice(0, 20);
+
+    if (targets.length === 0) {
+      return {
+        success: false,
+        error: 'Nenhum estabelecimento na lista para buscar CNPJs.',
+      };
+    }
+
+    const stats = await CnpjEnrichmentService.enrichLeadsBatchWithRealCnpjs(targets, { maxQsaLookups: 8 });
+
+    // Atualiza os leads enriquecidos no SQLite (usando updateLead pelo id para atualizar o CNPJ antigo GPLACES-...)
+    let updatedCount = 0;
+    for (const lead of targets) {
+      const hasRealCnpj = lead.cnpj && !lead.cnpj.startsWith('GPLACES-') && !lead.cnpj.startsWith('OSM-');
+      if (hasRealCnpj || lead.socios_proprietario) {
+        try {
+          LeadService.updateLead(lead.id, {
+            cnpj: lead.cnpj,
+            socios_proprietario: lead.socios_proprietario,
+            email: lead.email,
+            capital_social: lead.capital_social,
+            natureza_juridica: lead.natureza_juridica,
+            porte: lead.porte,
+            data_abertura: lead.data_abertura,
+          });
+          updatedCount++;
+        } catch {
+          // Caso o mesmo CNPJ já exista em outro registro, preserva sem erro
+        }
+      }
+    }
+
+    return {
+      success: true,
+      message: `${stats.cnpjsEncontrados} CNPJ(s) real(is) e ${stats.sociosEncontrados} sócio(s) encontrados na Receita Federal!`,
+      cnpjs_encontrados: stats.cnpjsEncontrados,
+      socios_encontrados: stats.sociosEncontrados,
+      total_atualizados: updatedCount,
+    };
+  });
 }

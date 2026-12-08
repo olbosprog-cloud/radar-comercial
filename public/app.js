@@ -1856,3 +1856,45 @@ async function saveCurrentCnpjAsLead() {
     alert('Erro ao salvar: ' + err.message);
   }
 }
+
+async function enrichBatchCnpjsAndOwners() {
+  if (!allLeads || allLeads.length === 0) {
+    alert('Faça uma busca primeiro para ter estabelecimentos na lista!');
+    return;
+  }
+
+  const ids = selectedLeadIds.size > 0
+    ? Array.from(selectedLeadIds)
+    : allLeads.map((l) => l.id);
+
+  const btn = document.getElementById('btn-batch-cnpj');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> <span>Buscando CNPJs...</span>`;
+    refreshIcons();
+  }
+
+  try {
+    const res = await fetch('/api/leads/enrich-cnpjs-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lead_ids: ids }),
+    });
+    const json = await res.json();
+    if (json.success) {
+      await loadLeads();
+      await loadKanbanMetrics();
+      alert(`🏛️ ${json.message}`);
+    } else {
+      alert('Aviso: ' + (json.error || 'Não foi possível enriquecer.'));
+    }
+  } catch (err) {
+    alert('Erro ao buscar CNPJs: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `<i data-lucide="building-2" class="w-4 h-4"></i> <span>Buscar CNPJs & Sócios</span>`;
+      refreshIcons();
+    }
+  }
+}

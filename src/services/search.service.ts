@@ -1,6 +1,7 @@
 import { SearchFilter, NormalizedLead, DataMode } from '../types/lead.js';
 import { ProviderFactory } from './provider.factory.js';
 import { LeadService } from './lead.service.js';
+import { CnpjEnrichmentService } from './cnpj-enrichment.service.js';
 import { REAL_STORES_GOIAS } from '../data/real-stores-goias.js';
 import { db } from '../database/db.js';
 import { randomUUID } from 'crypto';
@@ -102,7 +103,7 @@ export class SearchService {
       leads = [...matchedRealStores];
     }
 
-    // Aplica filtros avançados de contato (estilo Casa dos Dados)
+    // Aplica filtros de contato antes do enriquecimento para economizar chamadas
     if (filter.somente_com_telefone) {
       leads = leads.filter((l) => Boolean(l.telefone_comercial || l.telefone_whatsapp));
     }
@@ -124,14 +125,28 @@ export class SearchService {
     if (filter.somente_com_email) {
       leads = leads.filter((l) => Boolean(l.email || l.site_url));
     }
+
+    if (filter.limite && filter.limite > 0 && leads.length > filter.limite) {
+      leads = leads.slice(0, filter.limite);
+    }
+
+    // 4.5. Enriquecimento Automático de CNPJ REAL e Sócios na Receita Federal (Wortic + OpenCNPJa)
+    if (autoEnrich && leads.length > 0 && activeMode === 'PRODUCTION') {
+      try {
+        const stats = await CnpjEnrichmentService.enrichLeadsBatchWithRealCnpjs(leads, { maxQsaLookups: 5 });
+        console.log(
+          `🏛️ [SearchService] Receita Federal: ${stats.cnpjsEncontrados} CNPJs reais + ${stats.sociosEncontrados} sócios encontrados automaticamente!`
+        );
+      } catch (enrichErr: any) {
+        console.warn('[SearchService] Aviso no enriquecimento automático de CNPJ:', enrichErr.message);
+      }
+    }
+
+    // Aplica filtros de porte (MEI / Excluir MEI) agora com o porte real da Receita Federal!
     if (filter.somente_mei) {
       leads = leads.filter((l) => l.porte === 'MEI');
     } else if (filter.excluir_mei) {
       leads = leads.filter((l) => l.porte !== 'MEI');
-    }
-
-    if (filter.limite && filter.limite > 0 && leads.length > filter.limite) {
-      leads = leads.slice(0, filter.limite);
     }
 
     // 5. Salva os leads reais no banco SQLite
